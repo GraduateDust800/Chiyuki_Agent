@@ -107,6 +107,20 @@ class SecretTest(unittest.TestCase):
         merged = schema.merge_secrets(sanitized, data)
         self.assertTrue(schema.validate(merged)["ok"])
 
+    def test_host_tokens_follow_their_id_when_a_row_is_removed(self):
+        data = minimal()
+        data["remote_plugins"]["hosts"].append({
+            "id": "cpu", "host": "192.168.1.6", "port": 8710,
+            "token": "second", "enabled": True,
+        })
+        sanitized = schema.sanitize(data)["data"]
+        # The editor removed the first host; ids (not indexes) keep tokens right.
+        sanitized["remote_plugins"]["hosts"] = [sanitized["remote_plugins"]["hosts"][1]]
+        merged = schema.merge_secrets(sanitized, data)
+        self.assertEqual(len(merged["remote_plugins"]["hosts"]), 1)
+        self.assertEqual(merged["remote_plugins"]["hosts"][0]["id"], "cpu")
+        self.assertEqual(merged["remote_plugins"]["hosts"][0]["token"], "second")
+
 
 if __name__ == "__main__":
     unittest.main()

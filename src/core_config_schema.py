@@ -368,19 +368,29 @@ def merge_secrets(new_data: Dict[str, Any], old_data: Dict[str, Any]) -> Dict[st
                 old_items = _get(old, path)
                 if not isinstance(items, list):
                     continue
+                # Remote hosts have a stable ``id``; match by it so removing an
+                # earlier row does not copy its token onto the wrong host.
+                old_by_id = {}
+                if isinstance(old_items, list):
+                    for entry in old_items:
+                        if isinstance(entry, dict) and entry.get("id"):
+                            old_by_id[str(entry.get("id"))] = entry
                 for index, item in enumerate(items):
                     if not isinstance(item, dict):
                         continue
+                    old_item = None
+                    if item.get("id") and str(item.get("id")) in old_by_id:
+                        old_item = old_by_id[str(item.get("id"))]
+                    elif isinstance(old_items, list) and index < len(old_items) \
+                            and isinstance(old_items[index], dict):
+                        old_item = old_items[index]
                     for child in field.get("item_fields") or []:
                         child_key = str(child.get("key") or "")
                         if not child.get("secret"):
                             continue
                         path_item = f"{path}[{index}].{child_key}"
                         current = _get(result, path_item)
-                        previous = None
-                        if isinstance(old_items, list) and index < len(old_items) \
-                                and isinstance(old_items[index], dict):
-                            previous = old_items[index].get(child_key)
+                        previous = old_item.get(child_key) if isinstance(old_item, dict) else None
                         if (current is _MISSING or current in ("", None)) and previous not in (None, ""):
                             _set(result, path_item, previous)
 
