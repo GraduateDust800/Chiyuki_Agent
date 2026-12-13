@@ -30,7 +30,7 @@ for arg in "$@"; do
         --no-pull)  pull=0 ;;
         --no-build) build=0 ;;
         --force)    force=1 ;;
-        -h|--help)  sed -n '2,17p' "$0"; exit 0 ;;
+        -h|--help)  sed -n '2,15p' "$0"; exit 0 ;;
         *) echo "未知参数: $arg（-h 查看用法）" >&2; exit 2 ;;
     esac
 done
