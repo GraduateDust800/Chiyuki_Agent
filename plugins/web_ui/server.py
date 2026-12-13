@@ -2435,9 +2435,17 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
 
     def _read_core_config() -> Dict[str, Any]:
         try:
-            return json.loads(CORE_CONFIG_PATH.read_text(encoding="utf-8"))
+            raw = json.loads(CORE_CONFIG_PATH.read_text(encoding="utf-8"))
         except Exception:
             return {}
+        # Older builds wrote the deep-thinking block's keys at the top level;
+        # fold them back so the editor always sees the real layout.
+        try:
+            from src.core_config_schema import migrate_legacy
+            raw = migrate_legacy(raw)
+        except Exception:
+            pass
+        return raw if isinstance(raw, dict) else {}
 
     def _write_core_config(data: Dict[str, Any]) -> None:
         tmp = CORE_CONFIG_PATH.with_suffix(".json.tmp")

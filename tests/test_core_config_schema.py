@@ -64,6 +64,105 @@ class ValidateTest(unittest.TestCase):
         self.assertEqual(len(result["warnings"]), 1)
         self.assertIn("future_feature", result["warnings"][0]["path"])
 
+
+class DeepThinkingJsonTest(unittest.TestCase):
+    """``deep_thinking.params`` is free-form JSON but not unchecked."""
+
+    def run_with(self, block: dict) -> dict:
+        data = minimal()
+        data["deep_thinking"] = block
+        return schema.validate(data)
+
+    def test_valid_param_list_has_no_diagnostics(self):
+        result = self.run_with({"enabled": True, "params": [
+            {"thinking": {"type": "enabled"}, "budget_tokens": 2048},
+            {"enable_thinking": True},
+        ]})
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(result["warnings"], [])
+
+    def test_root_must_be_an_array(self):
+        result = self.run_with({"params": {"reasoning_effort": "high"}})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["errors"][0]["path"], "deep_thinking.params")
+
+    def test_items_must_be_objects(self):
+        result = self.run_with({"params": ["high"]})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["errors"][0]["path"], "deep_thinking.params[0]")
+
+    def test_null_means_not_configured(self):
+        result = self.run_with({"enabled": True, "params": None,
+                                "disable_params": None})
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(result["warnings"], [])
+
+    def test_near_miss_key_is_reported(self):
+        result = self.run_with({"params": [{"enabled_thinking": True}]})
+        self.assertTrue(result["ok"])
+        warning = result["warnings"][0]
+        self.assertEqual(warning["path"], "deep_thinking.params[0].enabled_thinking")
+        self.assertIn("enable_thinking", warning["message"])
+
+    def test_empty_array_and_empty_item_are_warnings(self):
+        result = self.run_with({"params": [{}], "disable_params": []})
+        self.assertTrue(result["ok"])
+        paths = sorted(warning["path"] for warning in result["warnings"])
+        self.assertEqual(paths, ["deep_thinking.disable_params",
+                                 "deep_thinking.params[0]"])
+
+    def test_enable_thinking_should_be_boolean(self):
+        result = self.run_with({"params": [{"enable_thinking": "true"}]})
+        self.assertTrue(result["ok"])
+        self.assertTrue(any(warning["path"].endswith("enable_thinking")
+                            for warning in result["warnings"]))
+
+    def test_unknown_provider_key_is_not_flagged(self):
+        result = self.run_with({"params": [{"top_k": 20}]})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["warnings"], [])
+
+    def test_pure_anthropic_block_hints_at_budget_tokens(self):
+        result = self.run_with({"params": [{"thinking": {"type": "enabled"}}]})
+        self.assertTrue(result["ok"])
+        self.assertIn("budget_tokens", result["warnings"][0]["message"])
+
+    def test_mixed_thinking_block_is_not_flagged(self):
+        result = self.run_with({"params": [
+            {"thinking": {"type": "enabled"}, "reasoning_effort": "high"}]})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["warnings"], [])
+
+
+class LegacyDeepThinkingTest(unittest.TestCase):
+    """Older editors wrote the deep-thinking keys at the top level."""
+
+    def test_legacy_keys_are_folded_into_the_block(self):
+        data = minimal()
+        data["enabled"] = True
+        data["params"] = [{"reasoning_effort": "high"}]
+        migrated = schema.migrate_legacy(data)
+        self.assertNotIn("params", migrated)
+        self.assertNotIn("enabled", migrated)
+        self.assertEqual(migrated["deep_thinking"]["enabled"], True)
+        self.assertEqual(migrated["deep_thinking"]["params"],
+                         [{"reasoning_effort": "high"}])
+
+    def test_existing_block_wins(self):
+        data = minimal()
+        data["deep_thinking"] = {"enabled": False}
+        data["enabled"] = True
+        migrated = schema.migrate_legacy(data)
+        self.assertIs(migrated["deep_thinking"]["enabled"], False)
+        self.assertNotIn("enabled", migrated)
+
+    def test_migrated_config_validates(self):
+        data = minimal()
+        data["enabled"] = True
+        data["params"] = [{"reasoning_effort": "high"}]
+        result = schema.validate(schema.migrate_legacy(data))
+        self.assertTrue(result["ok"], result["errors"])
+
     def test_missing_required_section_is_rejected(self):
         data = minimal()
         del data["summary_model"]

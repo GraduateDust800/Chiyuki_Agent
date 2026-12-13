@@ -18,9 +18,22 @@ from src.i18n import make_t as _i18n_make_t
 _i18n_t = _i18n_make_t(None)
 
 import copy
+import difflib
 from typing import Any, Dict, List, Optional
 
 SECRET_MARK = ""
+
+# Reasoning controls recognised by the request builder. Kept in sync with
+# ``src.models._THINKING_PARAM_KEYS``. Endpoints silently ignore fields they do
+# not know, so a typo such as ``enabled_thinking`` looks valid in the editor and
+# only shows up as "thinking never turns on" at runtime — hence the near-miss
+# warning in :func:`_check_param_object`.
+THINKING_PARAM_KEYS = (
+    "thinking", "enable_thinking", "reasoning_effort", "reasoning",
+    "chat_template_kwargs", "thinking_budget", "include_thoughts",
+)
+
+_DISABLED_THINKING_TYPES = ("enabled", "auto", "on", "true")
 
 
 def _f(key: str, label: str, kind: str = "text", **extra: Any) -> Dict[str, Any]:
@@ -119,15 +132,37 @@ def build_schema() -> List[Dict[str, Any]]:
             "icon": "🧠",
             "description": _i18n_t("corecfg_sec_deep_thinking_desc",
                                    "控制推理模型的开/关参数组合。"),
+            "prefix": "deep_thinking",
             "fields": [
                 _f("enabled", _i18n_t("corecfg_dt_enabled", "启用深度思考"), "boolean"),
                 _f("params", _i18n_t("corecfg_dt_params", "开启参数"), "json", width="full",
+                   json_root="array", json_item_kind="object", allow_null=True,
+                   known_keys=list(THINKING_PARAM_KEYS),
                    description=_i18n_t("corecfg_dt_params_help",
-                                       "按顺序尝试的参数对象数组，例如 [{\"reasoning_effort\": \"high\"}]。")),
+                                       "按顺序尝试的参数对象数组，例如 [{\"reasoning_effort\": \"high\"}]。"),
+                   examples=[
+                       {"label": "reasoning_effort",
+                        "value": [{"reasoning_effort": "high"}]},
+                       {"label": "thinking",
+                        "value": [{"thinking": {"type": "enabled"},
+                                   "reasoning_effort": "high"},
+                                  {"enable_thinking": True}]},
+                       {"label": "chat_template_kwargs",
+                        "value": [{"chat_template_kwargs": {"enable_thinking": True}}]},
+                   ]),
                 _f("disable_params", _i18n_t("corecfg_dt_disable_params", "关闭参数"), "json",
-                   width="full",
+                   width="full", json_root="array", json_item_kind="object", allow_null=True,
+                   known_keys=list(THINKING_PARAM_KEYS),
                    description=_i18n_t("corecfg_dt_disable_params_help",
-                                       "关闭思考时发送的参数对象数组。")),
+                                       "关闭思考时发送的参数对象数组；把某个键设为 null 表示从主模型的参数里删掉它。"),
+                   examples=[
+                       {"label": "thinking off",
+                        "value": [{"thinking": {"type": "disabled"},
+                                   "reasoning_effort": None}]},
+                       {"label": "enable_thinking",
+                        "value": [{"enable_thinking": False},
+                                  {"reasoning_effort": None}]},
+                   ]),
             ],
         },
         {
@@ -235,6 +270,37 @@ def build_schema() -> List[Dict[str, Any]]:
 TOP_LEVEL = ("language", "thinking_summarize", "main_model", "summary_model",
              "vision_model", "deep_thinking", "tools", "remote_plugins",
              "command_permissions")
+
+# An earlier editor rendered the ``deep_thinking`` section without a ``prefix``,
+# so these keys were written next to ``main_model`` instead of inside
+# ``deep_thinking``. They are moved back on read.
+_LEGACY_DEEP_THINKING_KEYS = ("enabled", "params", "disable_params")
+
+
+def migrate_legacy(data: Any) -> Any:
+    """Fold legacy top-level deep-thinking keys into ``deep_thinking``.
+
+    Returns a migrated copy; the input is left untouched. An existing
+    ``deep_thinking`` block always wins over the stale top-level copies.
+    """
+    if not isinstance(data, dict):
+        return data
+    legacy = {key: data[key] for key in _LEGACY_DEEP_THINKING_KEYS if key in data}
+    if not legacy:
+        return data
+    current = data.get("deep_thinking")
+    if isinstance(current, bool):
+        current = {"enabled": current}
+    elif not isinstance(current, dict):
+        current = {}
+    merged = copy.deepcopy(current)
+    for key, value in legacy.items():
+        merged.setdefault(key, value)
+    result = copy.deepcopy(data)
+    for key in legacy:
+        result.pop(key, None)
+    result["deep_thinking"] = merged
+    return result
 
 
 def schema_payload() -> Dict[str, Any]:
@@ -401,12 +467,100 @@ def merge_secrets(new_data: Dict[str, Any], old_data: Dict[str, Any]) -> Dict[st
 
 # ----------------------------------------------------------------- validation
 
+def _near_miss_key(key: str, known: List[str]) -> Optional[str]:
+    """Return the known key ``key`` was probably meant to be, if any."""
+    if not known or key in known:
+        return None
+    folded = {item.casefold(): item for item in known}
+    if key.casefold() in folded:
+        return folded[key.casefold()]
+    matches = difflib.get_close_matches(key.casefold(), list(folded), n=1, cutoff=0.78)
+    return folded[matches[0]] if matches else None
+
+
+def _check_param_object(obj: Dict[str, Any], path: str, known: List[str],
+                        warnings: List[Dict[str, str]]) -> None:
+    """Warn about parameter objects that parse fine but cannot do anything."""
+    for key in obj:
+        target = _near_miss_key(str(key), known)
+        if target:
+            warnings.append({"path": f"{path}.{key}", "message": _i18n_t(
+                "corecfg_warn_json_typo",
+                "参数键 {0} 可能写错了，是否想写 {1}？服务端会忽略不认识的键。",
+                str(key), target)})
+
+    thinking = obj.get("thinking")
+    if isinstance(thinking, dict):
+        kind = str(thinking.get("type") or "").lower()
+        # Only nag when the block is purely Anthropic-shaped; an object that
+        # also carries provider-neutral keys is meant for a gateway that
+        # translates the field itself.
+        only_thinking = set(obj) == {"thinking"}
+        if kind in _DISABLED_THINKING_TYPES and only_thinking \
+                and "budget_tokens" not in thinking:
+            warnings.append({"path": path, "message": _i18n_t(
+                "corecfg_warn_thinking_budget",
+                "thinking.type={0} 发往原生 Anthropic / Claude 接口时通常还需要 budget_tokens；"
+                "其他服务商可忽略此提示。", kind)})
+
+    flag = obj.get("enable_thinking")
+    if flag is not None and not isinstance(flag, bool):
+        warnings.append({"path": f"{path}.enable_thinking", "message": _i18n_t(
+            "corecfg_warn_enable_thinking_type",
+            "enable_thinking 通常是布尔值（true / false），当前是 {0}。", type(flag).__name__)})
+
+
+def _check_json(field: Dict[str, Any], value: Any, path: str, label: str,
+                errors: List[Dict[str, str]], warnings: List[Dict[str, str]]) -> None:
+    """Validate a ``json`` field: root shape, item shape, near-miss keys."""
+    root = str(field.get("json_root") or "")
+    if root == "array" and not isinstance(value, list):
+        errors.append({"path": path, "message": _i18n_t(
+            "corecfg_err_json_array",
+            "{0} 必须是数组，每个元素是一个参数对象", label)})
+        return
+    if root == "object" and not isinstance(value, dict):
+        errors.append({"path": path, "message": _i18n_t(
+            "corecfg_err_json_object", "{0} 必须是对象", label)})
+        return
+
+    known = [str(item) for item in (field.get("known_keys") or [])]
+    item_kind = str(field.get("json_item_kind") or "")
+
+    if isinstance(value, list):
+        if not value:
+            warnings.append({"path": path, "message": _i18n_t(
+                "corecfg_warn_json_empty", "{0} 是空数组，不会向请求里加入任何参数。").format(label)})
+            return
+        for index, item in enumerate(value):
+            item_path = f"{path}[{index}]"
+            if not isinstance(item, dict):
+                if item_kind == "object":
+                    errors.append({"path": item_path, "message": _i18n_t(
+                        "corecfg_err_json_item", "{0} 的第 {1} 项必须是对象",
+                        label, index + 1)})
+                continue
+            if not item:
+                warnings.append({"path": item_path, "message": _i18n_t(
+                    "corecfg_warn_json_item_empty",
+                    "{0} 的第 {1} 项是空对象，相当于不发送任何参数。", label, index + 1)})
+                continue
+            _check_param_object(item, item_path, known, warnings)
+        return
+
+    if isinstance(value, dict):
+        _check_param_object(value, path, known, warnings)
+
+
 def _check_scalar(field: Dict[str, Any], value: Any, path: str,
-                  errors: List[Dict[str, str]]) -> None:
+                  errors: List[Dict[str, str]],
+                  warnings: Optional[List[Dict[str, str]]] = None) -> None:
     kind = str(field.get("kind") or "text")
     label = str(field.get("label") or path)
+    warnings = warnings if warnings is not None else []
     if value is None:
-        if field.get("allow_empty") or field.get("allow_null"):
+        # ``null`` on a JSON field simply means "not configured".
+        if kind == "json" or field.get("allow_empty") or field.get("allow_null"):
             return
         errors.append({"path": path, "message": _i18n_t(
             "corecfg_err_null", "{0} 不能为空").format(label)})
@@ -427,6 +581,10 @@ def _check_scalar(field: Dict[str, Any], value: Any, path: str,
             errors.append({"path": path, "message": _i18n_t(
                 "corecfg_err_choice", "{0} 必须是 {1} 之一",
                 label, " / ".join(choices))})
+        return
+
+    if kind == "json":
+        _check_json(field, value, path, label, errors, warnings)
         return
 
     if kind == "integer":
@@ -485,9 +643,11 @@ def _check_range(field: Dict[str, Any], value: float, label: str, path: str,
 
 
 def _validate_fields(node: Any, fields: List[Dict[str, Any]], error_prefix: str,
-                     errors: List[Dict[str, str]]) -> None:
+                     errors: List[Dict[str, str]],
+                     warnings: Optional[List[Dict[str, str]]] = None) -> None:
     if not isinstance(node, dict):
         return
+    warnings = warnings if warnings is not None else []
     for field in fields:
         key = str(field.get("key") or "")
         path = ".".join(part for part in (error_prefix, key) if part)
@@ -503,7 +663,7 @@ def _validate_fields(node: Any, fields: List[Dict[str, Any]], error_prefix: str,
                 errors.append({"path": path, "message": _i18n_t(
                     "corecfg_err_object", "{0} 必须是对象").format(field.get("label") or path)})
                 continue
-            _validate_fields(value, field.get("fields") or [], path, errors)
+            _validate_fields(value, field.get("fields") or [], path, errors, warnings)
         elif kind == "list":
             if not isinstance(value, list):
                 errors.append({"path": path, "message": _i18n_t(
@@ -515,9 +675,9 @@ def _validate_fields(node: Any, fields: List[Dict[str, Any]], error_prefix: str,
                     errors.append({"path": item_path, "message": _i18n_t(
                         "corecfg_err_item", "列表项必须是对象")})
                     continue
-                _validate_fields(item, field.get("item_fields") or [], item_path, errors)
+                _validate_fields(item, field.get("item_fields") or [], item_path, errors, warnings)
         else:
-            _check_scalar(field, value, path, errors)
+            _check_scalar(field, value, path, errors, warnings)
 
 
 def validate(data: Any) -> Dict[str, Any]:
@@ -543,7 +703,7 @@ def validate(data: Any) -> Dict[str, Any]:
         node = _get(data, base) if base else data
         if node is _MISSING:
             continue
-        _validate_fields(node, section.get("fields") or [], base, errors)
+        _validate_fields(node, section.get("fields") or [], base, errors, warnings)
 
     # Legacy: ``tools`` may be a bare bool. Accept it instead of failing.
     if isinstance(data.get("tools"), bool):

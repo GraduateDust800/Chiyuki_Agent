@@ -71,6 +71,13 @@ class AppConfig:
         overrides = data.get('command_permissions')
         remote = data.get('remote_plugins')
         tools = data.get('tools')
+        # Fold deep-thinking keys written at the top level by older editors
+        # back into the ``deep_thinking`` block.
+        try:
+            from src.core_config_schema import migrate_legacy
+            data = migrate_legacy(data)
+        except Exception:
+            pass
         deep_thinking = data.get('deep_thinking')
         # Accept the compact form ``"deep_thinking": true`` as well as the
         # full block with ``params`` / ``disable_params``.
