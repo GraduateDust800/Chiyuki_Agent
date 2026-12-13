@@ -19,12 +19,53 @@
 | `shell` | 在工作区目录执行 Shell 命令 |
 | `code_exec` | 执行 Python 代码、安装 pip 包 |
 | `file_ops` | 文件读写、搜索与编辑 |
+| `web_search` | 网页搜索：必应 / 百度 / 搜狗，返回真实 URL（Playwright） |
 | `fetch_url` | 抓取网页并转为 Markdown（Playwright） |
 | `image_viewer` | 图片查看：把本地图片附加给支持视觉的主模型（仅视觉模型启用） |
 | `todo` | 代办事项：工作区级任务清单（`todo_write` / `todo_read` + `/todo` 命令） |
 | `ask` | 向用户提问并等待回答（Ask，阻塞式，跨 CLI / Web / QQ） |
 | `sub_agents` | 子智能体系统（自定义提示词 + WebUI 面板） |
 | `admin` | 插件管理与系统信息 |
+
+## 🔍 网页搜索（`web_search`）与抓取（`fetch_url`）
+
+两个插件共用一套 Playwright 浏览器管理（懒启动、崩溃自动重启、卸载时关闭），
+都可以把 `browser_executable_path` 指到系统浏览器（Arch 用户可以填
+`/usr/bin/chromium`，省掉 `playwright install`）。
+
+### 搜索为什么不是简单抓个结果页
+
+| 问题 | 处理方式 |
+| --- | --- |
+| 百度/搜狗结果里的 `href` 是自家跳转（`baidu.com/link?url=…`），模型拿不到真实来源 | 只发 HEAD（不支持时退回 GET），最多跟 3 跳解析成最终 URL；至少也会带上页面显示的站点名 |
+| 同一篇文章被不同引擎、不同跳转重复返回 | 去掉 `utm_*` 等跟踪参数后按 URL + 标题去重，单域名默认最多 2 条 |
+| 必应/百度被限流时会「正常返回」一屏和查询无关的结果 | 用查询词（ASCII 词 + 中文二元组）核对相关度，低于阈值就判该引擎失败、换下一个 |
+| 冷启动时必应可能返回中间跳转页 | 校验搜索框内容是否还是本次查询，不符则重试一次 |
+| 一次搜索要等三四个引擎 | 前一个引擎「条数够 + 相关度够强」就提前收工；结果按 `query` 命中词数排序 |
+| 反复搜同一个词 | `cache_ttl`（默认 300 秒）内的相同查询直接复用 |
+
+`source` 参数可取 `auto`（默认）、`bing`、`baidu`、`sogou`。`auto` 的顺序由
+`engines` 决定，默认 `[bing, baidu, sogou]`——必应结果质量最稳，百度中文覆盖好，
+搜狗最容易弹验证码所以只当兜底。
+
+常用配置（`plugins/config/web_search/config.yaml`，WebUI 里也有表单）：
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `engines` | `[bing, baidu, sogou]` | `auto` 的尝试顺序 |
+| `default_source` | `auto` | 调用方没有指定引擎时用哪个 |
+| `resolve_redirects` | `true` | 关掉会快一点，但结果是跳转地址 |
+| `max_per_domain` | `2` | 同一域名最多保留几条 |
+| `blocked_domains` | `[]` | 屏蔽指定站点（子域名一并命中），例如 `["csdn.net"]` |
+| `cache_ttl` | `300` | 结果缓存秒数，0 表示不缓存 |
+| `headless` | `true` | 关掉会弹出可见窗口，方便排查被拦截 |
+
+搜索只返回「标题 + URL + 摘要」。需要正文时把 URL 交给 `fetch_webpage`：
+它会执行 JS、去掉 `script/style/nav/footer/header/aside`、转成 Markdown，
+并按 `max_fetch_bytes` 限制 PDF 的下载体积。
+
+`fetch_url` 的 `block_images` 默认只拦图片/字体/媒体，**不拦 CSS**——不少站点
+靠样式表判断「浏览器是否正常」，拦掉后反而只拿到一段「脚本未运行」的降级文案。
 
 ## 🎞️ 动图阅读（`gif_reader`）
 

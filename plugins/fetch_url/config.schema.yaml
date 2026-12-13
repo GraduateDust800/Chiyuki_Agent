@@ -1,0 +1,112 @@
+title: 网页抓取
+description: |
+  用 Playwright 打开指定网址（会执行 JavaScript），把正文转换成 Markdown
+  交给模型；PDF 走 httpx 下载 + PyPDF2 解析。
+
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 是否注册 fetch_webpage 工具。
+
+  browser_type:
+    type: string
+    default: chromium
+    description: |
+      Playwright 引擎：chromium / firefox / webkit。填显示名（如 "Google Chrome"）
+      也能识别。
+
+  headless:
+    type: boolean
+    default: true
+    description: 无头模式。
+
+  browser_executable_path:
+    type: string
+    default: ""
+    description: |
+      自定义浏览器可执行文件路径；留空使用 Playwright 自带的浏览器。
+      Arch 等发行版可以直接指向系统包，例如 /usr/bin/chromium。
+
+  browser_data_dir:
+    type: string
+    default: ""
+    description: |
+      浏览器用户数据目录；留空使用 plugins/browser_data/fetch_url_<引擎>。
+
+  page_timeout:
+    type: integer
+    default: 30000
+    description: 页面加载超时（毫秒）。
+
+  page_load_wait_ms:
+    type: integer
+    default: 1000
+    description: 页面加载完成后再额外等待多久（毫秒）。
+
+  block_images:
+    type: boolean
+    default: true
+    description: |
+      拦截图片/字体/媒体请求以加速。不会拦 CSS——很多站点靠样式表判断
+      浏览器是否正常，拦掉后会返回「脚本未运行」的降级文案。
+
+  max_fetch_bytes:
+    type: integer
+    default: 2097152
+    description: PDF 等二进制内容的最大下载字节数（默认 2 MiB）。
+
+config_ui:
+  title: 网页抓取
+  subtitle: 打开网址并转成 Markdown
+  icon: 📄
+  layout: sections
+  columns: 2
+  sections:
+    - title: 开关
+      icon: 🔘
+      fields:
+        - key: enabled
+          type: switch
+          label: 启用 fetch_webpage 工具
+        - key: headless
+          type: switch
+          label: 无头模式
+        - key: block_images
+          type: switch
+          label: 拦截图片/字体/媒体
+    - title: 浏览器
+      icon: 🧭
+      fields:
+        - key: browser_type
+          type: select
+          label: 内核
+          options:
+            - {value: chromium, label: Chromium}
+            - {value: firefox, label: Firefox}
+            - {value: webkit, label: WebKit}
+        - key: browser_executable_path
+          type: text
+          label: 浏览器路径
+          placeholder: 留空使用 Playwright 自带浏览器
+          width: full
+        - key: browser_data_dir
+          type: text
+          label: 用户数据目录
+          placeholder: 留空使用 plugins/browser_data/fetch_url_<引擎>
+          width: full
+    - title: 超时与体积
+      icon: ⏱️
+      fields:
+        - key: page_timeout
+          type: number
+          label: 页面加载超时
+          unit: 毫秒
+        - key: page_load_wait_ms
+          type: number
+          label: 额外渲染等待
+          unit: 毫秒
+        - key: max_fetch_bytes
+          type: number
+          label: PDF 下载上限
+          unit: 字节

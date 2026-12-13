@@ -1,0 +1,15 @@
+{
+  "fetch_url_045c717c04": "无效的 URL: {0}，需要包含 http:// 或 https://",
+  "fetch_url_1eb26346b3": "PDF 解析需要安装 PyPDF2: pip install PyPDF2",
+  "fetch_url_6ded77b757": "使用 Playwright 获取网页内容（支持 JS 渲染）并转换为 Markdown 格式",
+  "fetch_url_7622084f61": "PDF 解析失败: {0}",
+  "fetch_url_89fe23531e": "fetch_url 已在配置中关闭",
+  "fetch_url_945ddce7d0": "不支持的浏览器类型: {0}",
+  "fetch_url_ac9a8c980c": "PDF 解析需要安装 httpx: pip install httpx",
+  "fetch_url_b20523aaa9": "页面内容为空",
+  "fetch_url_b777a60f06": "\n\n*[内容已截断]*",
+  "fetch_url_c522501243": "获取指定 URL 的网页内容并转换为 Markdown 格式。适用于阅读在线文档、技术文章、新闻等。返回转换后的 Markdown 文本。",
+  "fetch_url_c5e3917e3e": "返回内容的最大字符数，默认 8000，最大 50000",
+  "fetch_url_d875af7577": "页面加载失败: {0}",
+  "fetch_url_eb98268429": "要获取的网页完整 URL（需包含 http:// 或 https://）"
+}

@@ -17,6 +17,8 @@
 # ---- 运行时数据（用户上传、记忆库、生成的图片/音频、sqlite）--------------
 /data/
 /logs/
+# web_search / fetch_url 的 Playwright 用户数据目录（Cookie、缓存，体积大）
+/plugins/browser_data/
 /.agentloops/
 *.log
 

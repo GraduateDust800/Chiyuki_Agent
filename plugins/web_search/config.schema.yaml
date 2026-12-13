@@ -1,0 +1,184 @@
+title: 网页搜索
+description: |
+  用 Playwright 打开必应/百度/搜狗的结果页，抓取标题、真实 URL 与摘要。
+
+  和「直接解析结果页链接」的做法不同，这里会把百度的 ``/link?url=``、
+  必应的 ``/ck/a?`` 之类跳转地址解析成最终网址，所以模型拿到的是能直接引用
+  的真实来源；跨引擎结果会去重，同一域名默认最多保留两条。
+
+  被反爬拦下时会自动换下一个引擎：``auto`` 按 engines 的顺序依次尝试，
+  够用就收工，不够才继续问下一个。
+
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 是否注册 web_search 工具。
+
+  browser_type:
+    type: string
+    default: chromium
+    description: |
+      Playwright 引擎：chromium / firefox / webkit。填显示名（如 "Google Chrome"）
+      也能识别，会自动归一化成对应内核。
+
+  headless:
+    type: boolean
+    default: true
+    description: 无头模式。关掉会弹出可见浏览器窗口，方便排查被拦截的问题。
+
+  browser_executable_path:
+    type: string
+    default: ""
+    description: |
+      自定义浏览器可执行文件路径；留空使用 Playwright 自带的浏览器。
+      Arch 等发行版可以直接指向系统包，例如 /usr/bin/chromium。
+
+  browser_data_dir:
+    type: string
+    default: ""
+    description: |
+      浏览器用户数据目录；留空使用 plugins/browser_data/web_search_<引擎>。
+      保留这个目录可以让 Cookie 复用，减少验证码出现的概率。
+
+  default_source:
+    type: string
+    default: auto
+    description: |
+      调用方没有指定引擎时使用的引擎：auto / bing / baidu / sogou。
+
+  engines:
+    type: array
+    items: {type: string}
+    default: [bing, baidu, sogou]
+    description: |
+      auto 模式下的尝试顺序。先必应（结果质量最稳），再百度（中文覆盖好），
+      最后搜狗（最容易弹验证码，只当兜底）。
+
+  search_timeout:
+    type: integer
+    default: 15000
+    description: 单次页面加载超时（毫秒）。
+
+  page_load_wait_ms:
+    type: integer
+    default: 1500
+    description: 页面加载完成后再额外等待多久（毫秒），给异步渲染留时间。
+
+  resolve_redirects:
+    type: boolean
+    default: true
+    description: |
+      是否把跳转链接解析成真实 URL。关掉会快一点，但百度/搜狗的结果会变成
+      baidu.com/link?url=... 这类跳转地址，模型无法判断来源。
+
+  redirect_timeout:
+    type: number
+    default: 8
+    description: 解析单条跳转链接的超时（秒）。
+
+  max_per_domain:
+    type: integer
+    default: 2
+    description: 同一域名最多保留几条结果，避免一屏全是同一个站点。
+
+  blocked_domains:
+    type: array
+    items: {type: string}
+    default: []
+    description: |
+      不想看到的站点，填域名即可（子域名一并命中），例如 ["csdn.net"]。
+
+  cache_ttl:
+    type: number
+    default: 300
+    description: 同一 query + 引擎 + 条数的结果缓存秒数；0 表示不缓存。
+
+  max_results_limit:
+    type: integer
+    default: 10
+    description: 单次最多能返回多少条结果（模型传更大的值会被截断到这里）。
+
+config_ui:
+  title: 网页搜索
+  subtitle: 必应 / 百度 / 搜狗，返回真实链接
+  icon: 🔍
+  layout: sections
+  columns: 2
+  sections:
+    - title: 开关
+      icon: 🔘
+      fields:
+        - key: enabled
+          type: switch
+          label: 启用 web_search 工具
+        - key: headless
+          type: switch
+          label: 无头模式
+    - title: 引擎
+      icon: 🌐
+      fields:
+        - key: default_source
+          type: select
+          label: 默认引擎
+          options:
+            - {value: auto, label: 自动（多引擎互补）}
+            - {value: bing, label: 必应}
+            - {value: baidu, label: 百度}
+            - {value: sogou, label: 搜狗}
+        - key: engines
+          type: tags
+          label: auto 尝试顺序
+          width: full
+        - key: resolve_redirects
+          type: switch
+          label: 解析跳转链接
+        - key: max_per_domain
+          type: number
+          label: 单域名上限
+        - key: max_results_limit
+          type: number
+          label: 结果条数上限
+        - key: blocked_domains
+          type: tags
+          label: 屏蔽域名
+          width: full
+    - title: 浏览器
+      icon: 🧭
+      fields:
+        - key: browser_type
+          type: select
+          label: 内核
+          options:
+            - {value: chromium, label: Chromium}
+            - {value: firefox, label: Firefox}
+            - {value: webkit, label: WebKit}
+        - key: browser_executable_path
+          type: text
+          label: 浏览器路径
+          placeholder: 留空使用 Playwright 自带浏览器
+          width: full
+        - key: browser_data_dir
+          type: text
+          label: 用户数据目录
+          placeholder: 留空使用 plugins/browser_data/web_search_<引擎>
+          width: full
+    - title: 超时与缓存
+      icon: ⏱️
+      fields:
+        - key: search_timeout
+          type: number
+          label: 页面加载超时
+          unit: 毫秒
+        - key: page_load_wait_ms
+          type: number
+          label: 额外渲染等待
+          unit: 毫秒
+        - key: redirect_timeout
+          type: number
+          label: 跳转解析超时
+          unit: 秒
+        - key: cache_ttl
+          type: number
+          label: 结果缓存
+          unit: 秒

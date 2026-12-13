@@ -1,0 +1,15 @@
+{
+  "fetch_url_045c717c04": "Invalid URL: {0}, must include http:// or https://",
+  "fetch_url_1eb26346b3": "PDF parsing requires PyPDF2: pip install PyPDF2",
+  "fetch_url_6ded77b757": "Fetch a web page with Playwright (JS rendering supported) and convert it to Markdown",
+  "fetch_url_7622084f61": "PDF parsing failed: {0}",
+  "fetch_url_89fe23531e": "fetch_url is disabled in its config",
+  "fetch_url_945ddce7d0": "Unsupported browser type: {0}",
+  "fetch_url_ac9a8c980c": "PDF parsing requires httpx: pip install httpx",
+  "fetch_url_b20523aaa9": "Page content is empty",
+  "fetch_url_b777a60f06": "\n\n*[content truncated]*",
+  "fetch_url_c522501243": "Fetch the content of a URL and convert it to Markdown. Suited to reading online docs, technical articles and news. Returns the Markdown text.",
+  "fetch_url_c5e3917e3e": "Maximum number of characters to return, default 8000, max 50000",
+  "fetch_url_d875af7577": "Failed to load page: {0}",
+  "fetch_url_eb98268429": "Full URL of the page to fetch (must include http:// or https://)"
+}
