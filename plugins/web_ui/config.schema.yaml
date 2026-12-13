@@ -1,0 +1,97 @@
+title: Web 界面
+config_dir: web
+file: config.json
+fields:
+  welcome:
+    type: object
+    fields:
+      icon:
+        type: object
+        fields:
+          type:
+            type: string
+            default: emoji
+          value:
+            type: string
+            default: ✨
+  avatar:
+    type: object
+    fields:
+      ai:
+        type: object
+        fields:
+          type:
+            type: string
+            default: image
+          value:
+            type: string
+            default: ''
+      user:
+        type: object
+        fields:
+          type:
+            type: string
+            default: image
+          value:
+            type: string
+            default: ''
+  user:
+    type: object
+    fields:
+      name:
+        type: string
+        default: ''
+  queue:
+    type: object
+    fields:
+      max_pending:
+        type: integer
+        default: 5
+      batch:
+        type: boolean
+        default: true
+  session:
+    type: object
+    fields:
+      inherit_workspace_digest:
+        type: boolean
+        default: false
+  streaming_limits:
+    type: object
+    fields:
+      _comment:
+        type: string
+        default: 'Set any key to 0 to disable the limit. Defaults: live_output=12000, arg_preview=6000, code_highlight=80000.'
+      live_output:
+        type: integer
+        default: 0
+      arg_preview:
+        type: integer
+        default: 0
+      code_highlight:
+        type: integer
+        default: 0
+  auth:
+    type: object
+    description: 账号系统。关闭后回到单用户模式（启动参数 --no-web-auth 优先）。
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      allow_registration:
+        type: boolean
+        default: true
+        description: 是否允许自助注册。
+      registration_code:
+        type: string
+        default: ''
+        description: 注册邀请码；留空表示不校验。
+      cookie_days:
+        type: integer
+        default: 30
+        description: 登录 Cookie 的有效天数。
+      cookie_secure:
+        type: boolean
+        default: false
+        description: 仅通过 HTTPS 发送 Cookie（反向代理启用 TLS 时打开）。
+description: WebUI 的欢迎语、头像、队列、会话与账号系统设置。

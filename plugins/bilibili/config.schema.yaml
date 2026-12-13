@@ -1,0 +1,77 @@
+title: Bilibili
+description: '``bilibili`` plugin — talk to Bilibili from inside a chat turn.'
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: bilibili 插件配置 让 AI 在对话里直接操作 B 站：扫码登录、搜索、评论、字幕、弹幕、热门/排行榜、 用户与收藏夹，以及真正把视频/音频下载到本地（DASH 音视频分离 + ffmpeg 合并）。
+  tools:
+    type: boolean
+    default: true
+    description: 是否注册 bili_* 工具
+  request_timeout:
+    type: integer
+    default: 20
+    description: 元数据请求超时（秒）
+  login:
+    type: object
+    fields:
+      qrcode_path:
+        type: string
+        default: ''
+        description: 扫码二维码图片保存位置；留空使用 data/plugin_data/bilibili/qrcode_login.png
+  download:
+    type: object
+    fields:
+      dir:
+        type: string
+        default: ''
+        description: 下载目录；留空使用 data/plugin_data/bilibili/downloads 也可以用环境变量 BILIBILI_DOWNLOAD_DIR 覆盖
+      quality:
+        type: string
+        default: 1080p
+        description: 默认清晰度：8k / dolby / hdr / 4k / 1080p60 / 1080p+ / 1080p / 720p / 480p / 360p / best 1080P 及以上需要登录，4K/HDR/杜比/8K 通常需要大会员
+      codec:
+        type: string
+        default: avc
+        description: 视频编码：avc（H.264，兼容性最好）/ hevc / av1 / auto
+      audio_quality:
+        type: string
+        default: 192k
+        description: 音频质量：64k / 132k / 192k / hires（Hi-Res 无损）/ dolby（杜比全景声）
+      merge:
+        type: boolean
+        default: true
+        description: 音视频分离时是否调用 ffmpeg 合并（关闭后会保留视频流与音频流两个文件）
+      ffmpeg:
+        type: string
+        default: ''
+        description: ffmpeg 可执行文件路径；留空则从 PATH 查找，也可用环境变量 BILIBILI_FFMPEG
+      retries:
+        type: integer
+        default: 3
+        description: 单个媒体流的重试次数
+      timeout_seconds:
+        type: integer
+        default: 30
+        description: 下载请求的读超时（秒）
+      with_cover:
+        type: boolean
+        default: true
+        description: 是否顺带下载封面
+      with_danmaku:
+        type: boolean
+        default: false
+        description: 是否顺带保存弹幕 XML
+      filename_template:
+        type: string
+        default: '{title}'
+        description: 文件名模板，可用占位符：{title} {part} {bvid} {page} {quality}
+      auto_send:
+        type: boolean
+        default: false
+        description: 下载完成后是否自动通过 send_file 发给用户（WebUI 会给出链接，QQ 直接发送）
+      auto_send_max_mb:
+        type: integer
+        default: 300
+        description: 自动发送的体积上限（MiB，0 表示不限制）

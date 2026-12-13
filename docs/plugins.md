@@ -320,3 +320,14 @@ python -m src.remote.host_main --config plugin_host.json
 插件可以在自己的 `config.yaml` 里用顶层 `config_ui:` 段声明专属配置页（分组卡片 / 标签页、条件显示、自定义主题与作用域 CSS）。没有声明时仍使用自动生成的通用表单。详见 [plugin-config-ui.md](plugin-config-ui.md)。
 
 没有声明 `config_ui` 时，WebUI 仍会按 `config.schema.yaml` 自动生成通用表单。
+
+## 插件配置 Schema
+
+所有**带配置文件**的内置插件都在插件包目录里附带一份 `config.schema.yaml`（`web_ui` 的配置是
+JSON，所以 `file: config.json`）。它有两个作用：
+
+- 首次启动、配置目录被删掉或新装插件时，自动生成一份带注释的默认 `config.yaml`；
+- 让「配置编辑 → 插件配置」在没有 `config_ui` 时也有字段说明可看。
+
+生成规则见 [`plugin-config-schema.md`](plugin-config-schema.md)。少数没有任何可调参数的纯工具插件
+（`code_exec` / `shell` / `todo` / `sub_agents`）不附带 schema，因为它们没有配置文件可生成。

@@ -84,6 +84,25 @@ fields:
 | `fields` | `type: object` 的子字段（与顶层 `fields` 同构）。 |
 | `items` | `type: array` 的元素类型（目前生成标量列表）。 |
 
+### 根节点是数组
+
+有些配置本身就是一个列表（例如 MCP 服务器列表）。用 `root: array` 声明，`default` 写完整
+的默认数组；此时 `fields` 不参与根节点生成，`items` 只用于说明元素结构：
+
+```yaml
+file: config.json
+root: array
+default: []
+items:
+  type: object
+  fields:
+    name: {type: string}
+    url: {type: string}
+```
+
+`default` 必须是 list，否则生成时会报错。根数组目前只生成 JSON 配置（YAML 也能渲染，但
+目标文件一般选 `.json`）。
+
 顶层还可以放 `config_ui`，它会原样追加到生成文件末尾（只用于 WebUI 表单呈现，不会传给
 插件）。格式见 [plugin-config-ui.md](plugin-config-ui.md)。
 

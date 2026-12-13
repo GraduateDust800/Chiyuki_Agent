@@ -1,0 +1,193 @@
+title: 图片生成
+description: SiliconFlow 兼容接口 · 文生图 / 图生图
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 启用插件
+  api:
+    type: object
+    fields:
+      api_key:
+        type: string
+        default: ''
+        description: 留空会回退到环境变量 IMAGE_API_KEY。
+      base_url:
+        type: string
+        default: https://ark.cn-beijing.volces.com/api/v3
+        description: 接口地址
+      model:
+        type: string
+        default: doubao-seedream-5-0-pro-260628
+        description: 默认模型
+      timeout:
+        type: integer
+        default: 180
+        description: 请求超时
+  defaults:
+    type: object
+    fields:
+      image_size:
+        type: string
+        default: 1024x1024
+        description: 默认尺寸
+      batch_size:
+        type: integer
+        default: 1
+        description: 默认张数
+      num_inference_steps:
+        type: string
+        default:
+        description: 留空表示不发送；doubao-seedream 系列不支持该参数。
+      guidance_scale:
+        type: string
+        default:
+        description: 留空表示不发送；仅 Kolors 等模型需要。
+    description: 调用时未显式给出的生成参数默认值
+  delivery:
+    type: object
+    fields:
+      send_to_qq:
+        type: boolean
+        default: true
+        description: QQ 直接发图
+      max_bytes:
+        type: integer
+        default: 52428800
+        description: 0 表示不限制（当前约 50MB）。
+  tools:
+    type: boolean
+    default: true
+    description: 关闭后不再注册 generate_image 工具与 /image 命令。
+  notice:
+    type: object
+    fields:
+      pending:
+        type: string
+        default: 🎨 正在生成图片，通常需要几十秒到几分钟，请耐心等待……
+        description: 发送 /img 后先回一句，避免用户以为机器人卡死；留空则关闭。
+      model:
+        type: string
+        default: 本次将使用模型：{model} 执行任务
+        description: 紧跟在上一条后面的第二行，{model} 会替换成实际使用的模型；留空则不显示。
+    description: 命令执行前的提示语。生成一张图往往要几十秒到几分钟，先用一条消息告诉用户 机器人正在工作（QQ / WebUI / CLI 都会先发这句再执行命令）。留空则不发提示。 两行都会发送：pending 是等待提示，model 说明本次用哪个模型（{model} 占位符）。
+  models:
+    type: object
+    fields:
+      filter:
+        type: array
+        default: []
+        items:
+          type: string
+        description: 模型过滤关键词
+      cache_ttl:
+        type: integer
+        default: 300
+        description: 模型列表缓存
+    description: 获取模型列表（GET {base_url}/models）相关设置
+config_ui:
+  title: 图片生成
+  subtitle: SiliconFlow 兼容接口 · 文生图 / 图生图
+  icon: 🎨
+  layout: tabs
+  theme:
+    accent: '#ec4899'
+  sections:
+    - id: api
+      title: 接口
+      icon: 🔑
+      fields:
+        - key: enabled
+          type: switch
+          label: 启用插件
+        - key: tools
+          type: switch
+          label: 注册工具
+          help: 关闭后不再注册 generate_image 工具与 /image 命令。
+        - key: api.api_key
+          type: password
+          label: API Key
+          width: full
+          placeholder: sk-xxxx
+          help: 留空会回退到环境变量 IMAGE_API_KEY。
+        - key: api.base_url
+          type: text
+          label: 接口地址
+          width: full
+          monospace: true
+        - key: api.model
+          type: text
+          label: 默认模型
+          width: full
+          monospace: true
+        - key: api.timeout
+          type: number
+          label: 请求超时
+          unit: 秒
+          min: 10
+    - id: defaults
+      title: 生成默认值
+      icon: ✨
+      fields:
+        - key: defaults.image_size
+          type: text
+          label: 默认尺寸
+          placeholder: 1024x1024
+        - key: defaults.batch_size
+          type: number
+          label: 默认张数
+          min: 1
+          max: 4
+        - key: defaults.num_inference_steps
+          type: number
+          label: 推理步数
+          nullable: true
+          min: 1
+          max: 100
+          help: 留空表示不发送；doubao-seedream 系列不支持该参数。
+        - key: defaults.guidance_scale
+          type: number
+          label: 引导系数
+          nullable: true
+          step: 0.5
+          help: 留空表示不发送；仅 Kolors 等模型需要。
+    - id: delivery
+      title: 投递
+      icon: 📤
+      fields:
+        - key: delivery.send_to_qq
+          type: switch
+          label: QQ 直接发图
+        - key: delivery.max_bytes
+          type: number
+          label: 单张体积上限
+          unit: 字节
+          min: 0
+          step: 1048576
+          help: 0 表示不限制（当前约 50MB）。
+        - key: models.filter
+          type: tags
+          label: 模型过滤关键词
+          width: full
+          placeholder: 回车添加，例如 seedream
+        - key: models.cache_ttl
+          type: number
+          label: 模型列表缓存
+          unit: 秒
+          min: 0
+    - id: notice
+      title: 提示
+      icon: 💬
+      fields:
+        - key: notice.pending
+          type: text
+          label: 执行前提示
+          width: full
+          placeholder: 留空表示不发提示
+          help: 发送 /img 后先回一句，避免用户以为机器人卡死；留空则关闭。
+        - key: notice.model
+          type: text
+          label: 模型提示
+          width: full
+          placeholder: 本次将使用模型：{model} 执行任务
+          help: 紧跟在上一条后面的第二行，{model} 会替换成实际使用的模型；留空则不显示。

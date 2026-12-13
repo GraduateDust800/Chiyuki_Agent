@@ -182,8 +182,28 @@ def _nested_defaults(fields: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
-def schema_defaults(schema: Dict[str, Any]) -> Dict[str, Any]:
-    """Plain ``dict`` of the generated config (used for JSON targets/tests)."""
+def _root_is_array(schema: Dict[str, Any]) -> bool:
+    return str(schema.get("root") or "").strip().lower() == "array"
+
+
+def schema_defaults(schema: Dict[str, Any]) -> Any:
+    """Plain value of the generated config (used for JSON targets/tests).
+
+    A schema may declare ``root: array`` for plugins whose config file is a
+    top-level list (``mcp_bridge``). In that case ``default`` must be the list
+    to write; there are no named ``fields`` at the root.
+    """
+    if _root_is_array(schema):
+        default = schema.get("default")
+        if default is None:
+            items = schema.get("items")
+            if isinstance(items, dict) and _type_of(items) == "object":
+                return []
+            return []
+        if not isinstance(default, list):
+            raise ValueError(_i18n_t("config_schema_root_array_default",
+                                     "root: array 的 schema 需要 list 类型的 default"))
+        return default
     return _nested_defaults(_fields(schema))
 
 
@@ -302,6 +322,14 @@ def render_config(schema: Dict[str, Any], plugin_name: str = "",
                   schema_name: str = "config.schema.yaml") -> str:
     """Render a schema into a commented YAML config file."""
     lines = _header(schema, plugin_name or "plugin", schema_name)
+    if _root_is_array(schema):
+        import yaml
+
+        dumped = yaml.safe_dump(schema_defaults(schema), allow_unicode=True,
+                                sort_keys=False, default_flow_style=False)
+        lines.extend(dumped.rstrip("\n").splitlines())
+        return "\n".join(lines).rstrip() + "\n"
+
     fields = _fields(schema)
     for key, spec in fields.items():
         _emit_field(lines, str(key), spec, 0)

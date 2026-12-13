@@ -1,0 +1,708 @@
+title: 拟人化聊天
+description: QQ 群聊风格 · 动态 Planner · 错别字 / 打字延迟 / 引用
+fields:
+  enabled:
+    type: boolean
+    default: false
+    description: 关闭后插件仍加载，但不会接管 QQ 的决策与回复流程。
+  planner:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 接管 Planner
+      use_llm:
+        type: boolean
+        default: true
+        description: 关闭后使用适配器自带的确定性回复必要性评分。
+      force_at:
+        type: boolean
+        default: true
+        description: '@ / 唤醒词强制进入决策'
+      force_private:
+        type: boolean
+        default: true
+        description: 私聊强制进入决策
+      gate:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 启用触发闸门
+          window_seconds:
+            type: integer
+            default: 3600
+            description: 统计窗口
+          frequency:
+            type: number
+            default: 0.5
+            description: 1.0 表示不限制，越小越安静。
+          min_probability:
+            type: number
+            default: 0.13
+            description: 低于该概率的消息不会进入 LLM；0 表示关闭。
+          skip_below_threshold:
+            type: boolean
+            default: true
+            description: 低于动态阈值直接跳过
+      idle_backoff:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 冷场后退避
+          base_seconds:
+            type: integer
+            default: 15
+            description: 初始等待
+          cap_seconds:
+            type: integer
+            default: 300
+            description: 最大等待
+          start_count:
+            type: integer
+            default: 2
+            description: 连续沉默触发阈值
+          bypass_pending_count:
+            type: integer
+            default: 6
+            description: 消息爆发绕过阈值
+      model:
+        type: object
+        fields:
+          api_key:
+            type: string
+            default: ''
+            description: 留空则复用 config.json 的主模型。
+          base_url:
+            type: string
+            default: https://api.siliconflow.cn/v1
+            description: 决策模型 Base URL
+          model:
+            type: string
+            default: deepseek-ai/DeepSeek-V3
+            description: 决策模型
+          params:
+            type: object
+            fields:
+              temperature:
+                type: number
+                default: 0.3
+              max_tokens:
+                type: integer
+                default: 1024
+            description: 模型参数
+          timeout:
+            type: integer
+            default: 30
+            description: 决策超时
+          history_size:
+            type: integer
+            default: 30
+            description: 决策历史条数
+          system_prompt:
+            type: string
+            default: ''
+            description: 留空使用内置提示词。
+        description: 留空则复用 config.json 的主模型。 如果不想每条候选消息都用主模型判断，可以填一个便宜的小模型。
+      tool_catalog:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: false
+          source:
+            type: string
+            default: plugins
+          only_enabled_plugins:
+            type: boolean
+            default: true
+          max_tools:
+            type: integer
+            default: 20
+          max_description_chars:
+            type: integer
+            default: 60
+          max_chars:
+            type: integer
+            default: 1000
+          include_parameters:
+            type: boolean
+            default: true
+          priority:
+            type: array
+            default: []
+            items:
+              type: string
+          exclude:
+            type: array
+            default: []
+            items:
+              type: string
+        description: 只读工具清单：把当前启用的插件提供的函数工具压成一段清单，追加到 planner 系统提示词里，方便它在 direction 中建议「先搜索/先看图」。 planner 本身不能调用工具。填全后的结构与 qq_adapter 的 decision.tool_catalog 一致，可按档案的 planner.tool_catalog 覆盖。
+      wait:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+          default_seconds:
+            type: integer
+            default: 30
+          min_seconds:
+            type: integer
+            default: 5
+          max_seconds:
+            type: integer
+            default: 120
+          max_rounds:
+            type: integer
+            default: 3
+          max_total_seconds:
+            type: integer
+            default: 180
+            description: 同一段对话累计等待时长上限（秒），0 = 不限；超出预算的最后一轮会被缩短。
+          reset_seconds:
+            type: integer
+            default: 300
+            description: 安静这么久后重置连续等待计数（秒），0 = 只在真正发言/沉默后重置。
+          replan:
+            type: boolean
+            default: true
+        description: 等待动作：对话可能没说完时先等一小段时间，超时后重新判断或按 reply_after_wait 决定。语义与 qq_adapter 的 decision.wait 一致； 只有本插件自己构建 decider 时才会用到（适配器已启用 planner 时直接复用 那边的配置）。
+      behavior_style:
+        type: string
+        default: 你是一个正在 QQ 群里聊天的普通群友，不是客服，也不是助手。 先看大家在聊什么，再决定要不要接话。不要每条都回，不要总结聊天， 不要主动找话题填满沉默。被直接问到、被 @、或者有自然接梗点时才说话。
+        description: 描述“何时参与”，例如什么时候接话、什么时候保持安静。
+      reply_style:
+        type: string
+        default: 风格平淡、简短、口语化，像贴吧或群聊里的回复。 不要列清单，不要长篇大论，不要使用客服腔和总结句。 可以省略主语、用短句、偶尔吐槽；一般 1~3 条消息，每条尽量短。
+        description: 描述“怎么说”，例如句长、语气与用词。
+      styles:
+        type: array
+        default:
+          - 用 1~2 个字回应，像随手敲出来的一样。
+          - 用一两个符号或语气词回应，但不要每轮都这样。
+          - 带一点贴吧式的冷幽默，句子很短。
+          - 说话稍微跳脱一点，可以先接一个有趣的细节再回到话题。
+        items:
+          type: string
+        description: 每轮有概率临时切换到其中一种风格。
+      style_switch_probability:
+        type: number
+        default: 0.08
+        description: 切换概率
+      drift:
+        type: string
+        default: natural
+        description: 注意力漂移
+      anchor:
+        type: string
+        default: balanced
+        description: 话题锚定
+      reaction_style:
+        type: string
+        default: natural
+        description: 短反应风格
+      direction_suffix:
+        type: string
+        default: ''
+        description: 会追加到 Planner 给出的回复方向后面。
+      max_direction_chars:
+        type: integer
+        default: 240
+        description: 回复方向最大长度
+  quote:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 启用引用策略
+      group:
+        type: string
+        default: occasionally
+        description: 群聊引用
+      private:
+        type: string
+        default: never
+        description: 私聊引用
+      occasionally_probability:
+        type: number
+        default: 0.19
+        description: “偶尔”概率
+      often_probability:
+        type: number
+        default: 0.2
+        description: “经常”概率
+  postprocess:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 启用回复后处理
+      typo:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 注入错别字
+          error_rate:
+            type: number
+            default: 0.01
+            description: 错字概率
+          tone_error_rate:
+            type: number
+            default: 0.1
+            description: 声调错误概率
+          min_freq:
+            type: integer
+            default: 9
+            description: 最低词频
+          max_freq_diff:
+            type: integer
+            default: 200
+            description: 最大词频差
+          max_typos:
+            type: integer
+            default: 2
+            description: 单条最多错字
+          max_chars:
+            type: integer
+            default: 180
+            description: 错字处理最大长度
+          skip_code:
+            type: boolean
+            default: true
+            description: 跳过代码 / 日志
+          correction_enabled:
+            type: boolean
+            default: true
+            description: 自动更正错字
+          correction_probability:
+            type: number
+            default: 0.5
+            description: 更正概率
+          correction_quote:
+            type: boolean
+            default: false
+            description: 适配器拿不到刚发出消息的 id，开启后会引用用户上一条消息。
+          correction_quote_probability:
+            type: number
+            default: 1.0
+            description: 更正引用概率
+          correction_template:
+            type: string
+            default: '{correction}'
+            description: 更正模板
+        description: 安装 pypinyin 后会使用完整同音字表；未安装时只用内置混淆表。
+      timing:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 模拟打字延迟
+          typing_speed:
+            type: number
+            default: 1.0
+            description: 打字速度倍率
+          chinese_seconds:
+            type: number
+            default: 0.18
+            description: 中文每字耗时
+          english_seconds:
+            type: number
+            default: 0.08
+            description: 英文每字耗时
+          initial_delay:
+            type: number
+            default: 0.4
+            description: 初始延迟
+          segment_delay:
+            type: number
+            default: 0.2
+            description: 分段间隔
+          min_delay:
+            type: number
+            default: 0.0
+            description: 最小延迟
+          max_delay:
+            type: number
+            default: 6.0
+            description: 最大延迟
+  style_injection:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 不写入缓存的系统提示词，热更新后立即生效。
+      platforms:
+        type: array
+        default:
+          - qq
+        items:
+          type: string
+        description: 生效前端
+      extra:
+        type: string
+        default: ''
+        description: 附加内容
+config_ui:
+  title: 拟人化聊天
+  subtitle: QQ 群聊风格 · 动态 Planner · 错别字 / 打字延迟 / 引用
+  icon: 🎭
+  layout: tabs
+  columns: 2
+  theme:
+    accent: '#f97316'
+    radius: 12px
+  sections:
+    - id: general
+      title: 总览
+      icon: 🐧
+      description: 插件默认在 disabled_plugins.json 中禁用；启用后需重启才会加载 patch。
+      fields:
+        - key: enabled
+          type: switch
+          label: 启用拟人行为
+          help: 关闭后插件仍加载，但不会接管 QQ 的决策与回复流程。
+        - key: planner.enabled
+          type: switch
+          label: 接管 Planner
+        - key: planner.use_llm
+          type: switch
+          label: 使用 LLM 决策
+          help: 关闭后使用适配器自带的确定性回复必要性评分。
+        - key: planner.force_at
+          type: switch
+          label: '@ / 唤醒词强制进入决策'
+        - key: planner.force_private
+          type: switch
+          label: 私聊强制进入决策
+    - id: decision
+      title: 决策与节奏
+      icon: 🧠
+      fields:
+        - key: planner.gate.enabled
+          type: switch
+          label: 启用触发闸门
+        - key: planner.gate.window_seconds
+          type: number
+          label: 统计窗口
+          unit: 秒
+          min: 60
+          step: 60
+        - key: planner.gate.frequency
+          type: slider
+          label: 回复频率
+          min: 0
+          max: 1
+          step: 0.01
+          help: 1.0 表示不限制，越小越安静。
+        - key: planner.gate.min_probability
+          type: slider
+          label: 最低概率
+          min: 0
+          max: 1
+          step: 0.01
+          help: 低于该概率的消息不会进入 LLM；0 表示关闭。
+        - key: planner.gate.skip_below_threshold
+          type: switch
+          label: 低于动态阈值直接跳过
+        - key: planner.idle_backoff.enabled
+          type: switch
+          label: 冷场后退避
+        - key: planner.idle_backoff.base_seconds
+          type: number
+          label: 初始等待
+          unit: 秒
+          min: 0
+        - key: planner.idle_backoff.cap_seconds
+          type: number
+          label: 最大等待
+          unit: 秒
+          min: 0
+        - key: planner.idle_backoff.start_count
+          type: number
+          label: 连续沉默触发阈值
+          min: 0
+        - key: planner.idle_backoff.bypass_pending_count
+          type: number
+          label: 消息爆发绕过阈值
+          min: 0
+        - key: planner.model.api_key
+          type: password
+          label: 决策模型 API Key
+          width: full
+          help: 留空则复用 config.json 的主模型。
+        - key: planner.model.base_url
+          type: text
+          label: 决策模型 Base URL
+          width: full
+          monospace: true
+        - key: planner.model.model
+          type: text
+          label: 决策模型
+          width: full
+          monospace: true
+        - key: planner.model.params
+          type: json
+          label: 模型参数
+          width: full
+        - key: planner.model.timeout
+          type: number
+          label: 决策超时
+          unit: 秒
+          min: 1
+        - key: planner.model.history_size
+          type: number
+          label: 决策历史条数
+          min: 0
+        - key: planner.model.system_prompt
+          type: textarea
+          label: 决策系统提示词
+          width: full
+          rows: 5
+          help: 留空使用内置提示词。
+        - key: planner.max_direction_chars
+          type: number
+          label: 回复方向最大长度
+          unit: 字符
+          min: 0
+    - id: style
+      title: 表达风格
+      icon: ✍️
+      fields:
+        - key: planner.behavior_style
+          type: textarea
+          label: 行为风格
+          width: full
+          rows: 5
+          help: 描述“何时参与”，例如什么时候接话、什么时候保持安静。
+        - key: planner.reply_style
+          type: textarea
+          label: 表达风格
+          width: full
+          rows: 5
+          help: 描述“怎么说”，例如句长、语气与用词。
+        - key: planner.styles
+          type: list
+          label: 偶发风格候选
+          width: full
+          help: 每轮有概率临时切换到其中一种风格。
+        - key: planner.style_switch_probability
+          type: slider
+          label: 切换概率
+          min: 0
+          max: 1
+          step: 0.01
+        - key: planner.drift
+          type: select
+          label: 注意力漂移
+          options:
+            - value: subtle
+              label: 轻微
+            - value: natural
+              label: 自然
+            - value: active
+              label: 活跃
+            - value: scattered
+              label: 发散
+            - value: wild
+              label: 放飞
+        - key: planner.anchor
+          type: select
+          label: 话题锚定
+          options:
+            - value: strict
+              label: 严格
+            - value: balanced
+              label: 平衡
+            - value: loose
+              label: 松散
+        - key: planner.reaction_style
+          type: select
+          label: 短反应风格
+          options:
+            - value: reserved
+              label: 克制
+            - value: natural
+              label: 自然
+            - value: lively
+              label: 活泼
+        - key: planner.direction_suffix
+          type: textarea
+          label: 回复方向附加提示
+          width: full
+          rows: 2
+          help: 会追加到 Planner 给出的回复方向后面。
+    - id: quote
+      title: 引用与后处理
+      icon: 🪄
+      fields:
+        - key: quote.enabled
+          type: switch
+          label: 启用引用策略
+        - key: quote.group
+          type: select
+          label: 群聊引用
+          options:
+            - value: never
+              label: 从不
+            - value: occasionally
+              label: 偶尔
+            - value: often
+              label: 经常
+        - key: quote.private
+          type: select
+          label: 私聊引用
+          options:
+            - value: never
+              label: 从不
+            - value: occasionally
+              label: 偶尔
+            - value: often
+              label: 经常
+        - key: quote.occasionally_probability
+          type: slider
+          label: “偶尔”概率
+          min: 0
+          max: 1
+          step: 0.01
+        - key: quote.often_probability
+          type: slider
+          label: “经常”概率
+          min: 0
+          max: 1
+          step: 0.01
+        - key: postprocess.enabled
+          type: switch
+          label: 启用回复后处理
+        - key: postprocess.typo.enabled
+          type: switch
+          label: 注入错别字
+        - key: postprocess.typo.error_rate
+          type: slider
+          label: 错字概率
+          min: 0
+          max: 1
+          step: 0.005
+        - key: postprocess.typo.tone_error_rate
+          type: slider
+          label: 声调错误概率
+          min: 0
+          max: 1
+          step: 0.01
+        - key: postprocess.typo.min_freq
+          type: number
+          label: 最低词频
+          min: 0
+        - key: postprocess.typo.max_freq_diff
+          type: number
+          label: 最大词频差
+          min: 0
+        - key: postprocess.typo.max_typos
+          type: number
+          label: 单条最多错字
+          min: 0
+          max: 10
+        - key: postprocess.typo.max_chars
+          type: number
+          label: 错字处理最大长度
+          unit: 字符
+          min: 0
+        - key: postprocess.typo.skip_code
+          type: switch
+          label: 跳过代码 / 日志
+        - key: postprocess.typo.correction_enabled
+          type: switch
+          label: 自动更正错字
+        - key: postprocess.typo.correction_probability
+          type: slider
+          label: 更正概率
+          min: 0
+          max: 1
+          step: 0.01
+        - key: postprocess.typo.correction_quote
+          type: switch
+          label: 更正时引用上一条消息
+          help: 适配器拿不到刚发出消息的 id，开启后会引用用户上一条消息。
+        - key: postprocess.typo.correction_quote_probability
+          type: slider
+          label: 更正引用概率
+          min: 0
+          max: 1
+          step: 0.01
+        - key: postprocess.typo.correction_template
+          type: text
+          label: 更正模板
+          width: full
+        - key: postprocess.timing.enabled
+          type: switch
+          label: 模拟打字延迟
+        - key: postprocess.timing.typing_speed
+          type: number
+          label: 打字速度倍率
+          min: 0
+          step: 0.1
+        - key: postprocess.timing.chinese_seconds
+          type: number
+          label: 中文每字耗时
+          unit: 秒
+          min: 0
+          step: 0.01
+        - key: postprocess.timing.english_seconds
+          type: number
+          label: 英文每字耗时
+          unit: 秒
+          min: 0
+          step: 0.01
+        - key: postprocess.timing.initial_delay
+          type: number
+          label: 初始延迟
+          unit: 秒
+          min: 0
+          step: 0.1
+        - key: postprocess.timing.segment_delay
+          type: number
+          label: 分段间隔
+          unit: 秒
+          min: 0
+          step: 0.1
+        - key: postprocess.timing.min_delay
+          type: number
+          label: 最小延迟
+          unit: 秒
+          min: 0
+          step: 0.1
+        - key: postprocess.timing.max_delay
+          type: number
+          label: 最大延迟
+          unit: 秒
+          min: 0
+          step: 0.1
+    - id: injection
+      title: 风格注入
+      icon: 💉
+      fields:
+        - key: style_injection.enabled
+          type: switch
+          label: 每轮注入风格提示
+          help: 不写入缓存的系统提示词，热更新后立即生效。
+        - key: style_injection.platforms
+          type: tags
+          label: 生效前端
+          width: full
+          placeholder: 回车添加，例如 qq
+        - key: style_injection.extra
+          type: textarea
+          label: 附加内容
+          width: full
+          rows: 4

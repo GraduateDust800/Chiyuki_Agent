@@ -216,6 +216,25 @@ class ConfigSchemaGenerationTest(unittest.TestCase):
         self.assertEqual(yaml.safe_load(config_schema.render_config(schema)),
                          {"extra": {"a": 1}})
 
+    def test_root_array_schema_generates_a_json_list(self):
+        schema = json.dumps({
+            "title": "list plugin",
+            "file": "config.json",
+            "root": "array",
+            "default": [],
+            "items": {"type": "object", "fields": {"name": {"type": "string"}}},
+        })
+        _plugin(self.base, "listplug", schema, filename="config.schema.json")
+        reports = self._ensure()
+        target = Path(reports[0]["target"])
+        self.assertEqual(json.loads(target.read_text(encoding="utf-8")), [])
+
+    def test_root_array_requires_a_list_default(self):
+        schema = json.dumps({"root": "array", "default": {"not": "a list"}})
+        _plugin(self.base, "badlist", schema, filename="config.schema.json")
+        reports = self._ensure()
+        self.assertEqual(reports[0]["status"], "error")
+
 
 if __name__ == "__main__":
     unittest.main()

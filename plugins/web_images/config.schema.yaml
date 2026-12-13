@@ -1,0 +1,147 @@
+title: 网络图片搜索
+description: 必应 / 百度 / 360 / DuckDuckGo · 可选 SearXNG
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 启用插件
+  source_mode:
+    type: string
+    default: auto
+    description: auto 会按查询语言选择图源。
+  max_results:
+    type: integer
+    default: 10
+    description: 单次返回硬上限
+  default_count:
+    type: integer
+    default: 5
+    description: 默认张数
+  safe_search:
+    type: boolean
+    default: true
+    description: 开启时百度 / 360 不会被使用，因为它们没有安全搜索参数。
+  timeout_seconds:
+    type: integer
+    default: 15
+    description: 请求超时
+  max_download_mb:
+    type: integer
+    default: 10
+    description: 单张下载上限
+  searxng_base_url:
+    type: string
+    default: ''
+    description: 留空跳过该图源；也可用环境变量 WEB_IMAGES_SEARXNG_BASE_URL。
+  images_dir:
+    type: string
+    default: ''
+    description: 图片目录
+  delivery:
+    type: object
+    fields:
+      send_to_qq:
+        type: boolean
+        default: false
+        description: 需要启用 qq_adapter，且当前会话来自 QQ。
+      download:
+        type: boolean
+        default: true
+        description: 关闭后只返回搜索元数据，不下载图片。
+  tools:
+    type: boolean
+    default: true
+    description: 关闭后模型无法调用 search_web_images。
+config_ui:
+  title: 网络图片搜索
+  subtitle: 必应 / 百度 / 360 / DuckDuckGo · 可选 SearXNG
+  icon: 🖼️
+  layout: sections
+  columns: 2
+  theme:
+    accent: '#06b6d4'
+    radius: 12px
+  sections:
+    - id: general
+      title: 基础
+      icon: ⚙️
+      fields:
+        - key: enabled
+          type: switch
+          label: 启用插件
+        - key: tools
+          type: switch
+          label: 注册搜索工具
+          help: 关闭后模型无法调用 search_web_images。
+    - id: search
+      title: 搜索行为
+      icon: 🎯
+      fields:
+        - key: source_mode
+          type: radio
+          label: 图源策略
+          width: full
+          options:
+            - value: auto
+              label: 自动
+            - value: mainland
+              label: 国内
+            - value: global
+              label: 海外
+          help: auto 会按查询语言选择图源。
+        - key: max_results
+          type: number
+          label: 单次返回硬上限
+          min: 1
+          max: 10
+        - key: default_count
+          type: number
+          label: 默认张数
+          min: 1
+          max: 10
+        - key: safe_search
+          type: switch
+          label: 安全搜索
+          help: 开启时百度 / 360 不会被使用，因为它们没有安全搜索参数。
+        - key: timeout_seconds
+          type: number
+          label: 请求超时
+          unit: 秒
+          min: 5
+        - key: max_download_mb
+          type: number
+          label: 单张下载上限
+          unit: MiB
+          min: 0.1
+          max: 50
+          step: 0.5
+    - id: delivery
+      title: 交付
+      icon: 📤
+      fields:
+        - key: delivery.send_to_qq
+          type: switch
+          label: QQ 会话直接发图
+          help: 需要启用 qq_adapter，且当前会话来自 QQ。
+        - key: delivery.download
+          type: switch
+          label: 下载图片
+          help: 关闭后只返回搜索元数据，不下载图片。
+    - id: advanced
+      title: 高级
+      icon: 🛠️
+      collapsed: true
+      fields:
+        - key: searxng_base_url
+          type: text
+          label: SearXNG 地址
+          width: full
+          monospace: true
+          placeholder: http://127.0.0.1:8888
+          help: 留空跳过该图源；也可用环境变量 WEB_IMAGES_SEARXNG_BASE_URL。
+        - key: images_dir
+          type: text
+          label: 图片目录
+          width: full
+          monospace: true
+          placeholder: 留空使用 data/plugin_data/web_images/images

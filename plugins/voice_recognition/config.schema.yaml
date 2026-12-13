@@ -1,0 +1,97 @@
+title: Voice Recognition
+description: 语音识别插件：把 QQ 用户发送的语音转成文本再交给 LLM。
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: voice_recognition 插件配置 注意：base_url/api_key 留空时会自动复用 config.json 的 summary_model 端点。 本项目 summary_model 指向 DeepSeek，而 DeepSeek 没有 /v1/audio/transcriptions， 留空会一直 404（"Not Found"），所以这里显式配置一个支持转写服务的端点。 SiliconFlow 的 /v1/audio/transcriptions 只接受它自己托管的模型： FunAudioLLM/SenseVoiceSmall（快、便宜，推荐） Qwen/Qwen3-ASR-1.7B（带标点，需要 WAV 输入）
+  debug:
+    type: boolean
+    default: false
+  asr:
+    type: object
+    fields:
+      provider:
+        type: string
+        default: openai
+      language:
+        type: string
+        default: zh
+      prompt:
+        type: string
+        default: ''
+      prefer_original:
+        type: boolean
+        default: true
+      decode_silk:
+        type: boolean
+        default: true
+        description: 开启后先去掉该参数取原始 SILK（24kHz），失败再回退。 后台面板播放和识别都会清晰很多。
+      silk_sample_rate:
+        type: integer
+        default: 24000
+      decode_amr:
+        type: boolean
+        default: true
+      amr_sample_rate:
+        type: integer
+        default: 16000
+      min_sample_rate:
+        type: integer
+        default: 16000
+      openai:
+        type: object
+        fields:
+          base_url:
+            type: string
+            default: https://api.siliconflow.cn/v1
+          api_key:
+            type: string
+            default: ''
+          model:
+            type: string
+            default: Qwen/Qwen3-ASR-1.7B
+          timeout:
+            type: number
+            default: 120.0
+          response_format:
+            type: string
+            default: json
+        description: XingChenGSR-V1.0 只吃 >=16k，给 8k 会直接 HTTP 500（错误体为空）
+      local:
+        type: object
+        fields:
+          model:
+            type: string
+            default: small
+          device:
+            type: string
+            default: cpu
+          compute_type:
+            type: string
+            default: int8
+          download_root:
+            type: string
+            default: ''
+        description: '如果改用本地识别：provider: local，并安装 faster-whisper'
+  cache:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      max_items:
+        type: integer
+        default: 500
+  qq:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      fallback_text:
+        type: string
+        default: ''
+      max_seconds:
+        type: integer
+        default: 120

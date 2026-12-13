@@ -1,0 +1,137 @@
+title: Knowledge Base
+description: 知识库插件（Markdown 文件库 + 关键词/语义检索）。
+fields:
+  enabled:
+    type: boolean
+    default: true
+  debug:
+    type: boolean
+    default: false
+  data_dir:
+    type: string
+    default: ''
+    description: 留空使用 data/plugin_data/knowledge_base/
+  watch_dirs:
+    type: array
+    default: []
+    items:
+      type: string
+    description: 插件加载时自动索引这些目录里的 Markdown/TXT（可多个，支持 ~ 展开）。 例如：[~/notes, /usr/share/miyu/default-kb]
+  extensions:
+    type: array
+    default:
+      - .md
+      - .markdown
+      - .txt
+    items:
+      type: string
+  max_file_bytes:
+    type: integer
+    default: 5242880
+  chunk_size:
+    type: integer
+    default: 600
+    description: 分块
+  chunk_overlap:
+    type: integer
+    default: 80
+  retrieval:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      top_k:
+        type: integer
+        default: 5
+      min_score:
+        type: integer
+        default: 20
+      max_chars:
+        type: integer
+        default: 1800
+      trigger_only:
+        type: boolean
+        default: false
+        description: 仅在消息看起来像提问/检索意图时才注入
+      filename_weight:
+        type: integer
+        default: 140
+        description: 关键词权重：文件名命中 / 内容命中
+      content_weight:
+        type: integer
+        default: 90
+  embedding:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 关闭时纯关键词检索，零额外依赖
+      provider:
+        type: string
+        default: online
+      online:
+        type: object
+        fields:
+          base_url:
+            type: string
+            default: https://api.siliconflow.cn/v1/
+            description: 留空 base_url/api_key 自动复用 config.json 的 summary 模型端点
+          api_key:
+            type: string
+            default: ''
+          model:
+            type: string
+            default: Qwen/Qwen3-VL-Embedding-8B
+          dimensions:
+            type: string
+            default:
+          timeout:
+            type: integer
+            default: 60
+          batch_size:
+            type: integer
+            default: 32
+      local:
+        type: object
+        fields:
+          model:
+            type: string
+            default: shibing624/text2vec-base-chinese
+          device:
+            type: string
+            default: cpu
+          local_files_only:
+            type: boolean
+            default: false
+      blend:
+        type: number
+        default: 0.5
+      min_similarity:
+        type: number
+        default: 0.35
+  system_injection:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      text:
+        type: string
+        default: 你拥有一个可检索的知识库。回答与 Arch Linux / 系统问题相关的问题时， 优先参考 <knowledge_base> 注入的资料；资料与你的记忆冲突时以资料为准， 仍无法确定时再说明不确定性。
+  server:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      host:
+        type: string
+        default: 0.0.0.0
+      port:
+        type: integer
+        default: 8092
+      token:
+        type: string
+        default: ''

@@ -1,0 +1,808 @@
+title: 视觉小说
+description: 独立端口的 Galgame 前端 · 剧本 / 绘图 / 语音 / 即兴续写
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 关闭后不启动前端，也不注册 /galgame 命令与 open_galgame 工具。
+  server:
+    type: object
+    fields:
+      host:
+        type: string
+        default: 0.0.0.0
+        description: 0.0.0.0 允许同局域网的平板 / 手机访问；只在本机玩就填 127.0.0.1。
+      port:
+        type: integer
+        default: 8096
+        description: 前端端口
+      open_browser:
+        type: boolean
+        default: false
+        description: 启动时打开浏览器
+  story:
+    type: object
+    fields:
+      default:
+        type: string
+        default: default
+        description: 对应 plugins/galgame/story/<id>.json；自定义剧本填自己的 id 也行，标题页里还能随时切换。
+      replay_messages:
+        type: integer
+        default: 24
+        description: 自由对话与即兴续写时，喂给模型最近多少条消息。
+      offline_reply:
+        type: string
+        default: （千雪歪了歪头，耳朵轻轻抖了一下）……信号好像有点飘，能再说一次吗？
+        description: 模型不可用时的兜底台词
+  character:
+    type: object
+    fields:
+      name:
+        type: string
+        default: 猫宫千雪
+        description: 角色名
+      display_name:
+        type: string
+        default: 千雪
+        description: 对话框显示名
+      address_user:
+        type: string
+        default: 主人
+        description: 对角色的称呼
+      voice:
+        type: string
+        default: ''
+        description: StepFun 官方音色或复刻音色；剧本里的 character.voice 优先级更高，留空则跟随剧本。
+      emotions:
+        type: array
+        default:
+          - normal
+          - smile
+          - shy
+          - sad
+          - surprised
+          - angry
+          - think
+        items:
+          type: string
+        description: 前端能渲染的表情；第一个作为默认表情。剧本里写了同名表情才会换立绘。
+      sprite_prompt:
+        type: string
+        default: 银白色及腰长发，毛茸茸的猫耳，耳尖一小撮浅灰绒毛，蓝紫色清澈眼睛， 浅色和风小短裙（白底淡蓝紫碎花），层层荷叶边，红色铃铛项圈与金色小铃铛， 头发上别着白色小花与红色流苏发饰，日系动画立绘，干净构图
+        description: 固定外观部分，生成立绘时会自动拼接当前情绪的片段与构图指令；不用写背景，插件会自己加纯色幕布并抠掉。
+    description: 这里只是「默认角色」；每个剧本可以在自己的 character 块里覆盖 （名字、称呼、立绘描述、音色、persona 设定）。
+  autodraw:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 关闭后舞台只有渐变背景与占位立绘。
+      use_image_gen_config:
+        type: boolean
+        default: true
+        description: 关闭后只用下面填的 api_key / base_url / model。
+      api_key:
+        type: string
+        default: ''
+        description: 留空跟随 image_gen / IMAGE_API_KEY 环境变量。
+      base_url:
+        type: string
+        default: ''
+        description: Base URL
+      model:
+        type: string
+        default: ''
+        description: 图片模型
+      timeout:
+        type: integer
+        default: 180
+        description: 单张超时
+      background_size:
+        type: string
+        default: 1536x864
+        description: 背景尺寸
+      sprite_size:
+        type: string
+        default: 768x1152
+        description: 立绘尺寸
+      sprite_cutout:
+        type: boolean
+        default: true
+        description: 立绘画在纯色幕布上，生成后本地抠成透明 PNG，对话框左下角就不再有卡片边框。
+      sprite_key_color:
+        type: string
+        default: '#00b140'
+        description: 提示词与抠图共用这个值；作品里大量出现的浅色（白、米色）不要选，容易把角色一起抠掉。
+      num_inference_steps:
+        type: integer
+        default: 28
+        description: 采样步数
+      guidance_scale:
+        type: integer
+        default: 7
+        description: 不同接口支持不一（seedream 等不接受），留空就不发这个参数。
+      negative_prompt:
+        type: string
+        default: lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, jpeg artifacts, signature, watermark, username, blurry
+        description: 负向提示词
+      style_suffix:
+        type: string
+        default: ，日系视觉小说插画风格，细腻色彩，高质量，干净构图，无文字
+        description: 拼在每条绘图提示词末尾，统一画风。
+      max_images:
+        type: integer
+        default: 200
+        description: 0 表示不限制；超出后按时间删掉最旧的生成图。
+      reuse_similar:
+        type: boolean
+        default: true
+        description: 模型把同一间屋子换个说法时不再重画一次。
+      reuse_ratio:
+        type: number
+        default: 0.72
+        description: 越大越保守；0.72 只复用几乎同一句描述的背景。
+      prefetch:
+        type: boolean
+        default: true
+        description: 后台先把前几幕背景与常驻表情画好，进游戏时不用干等。
+      prefetch_backgrounds:
+        type: integer
+        default: 4
+        description: 预生成背景数
+      prefetch_sprites:
+        type: array
+        default:
+          - normal
+        items:
+          type: string
+        description: 预生成的表情
+  audio:
+    type: object
+    fields:
+      use_blue_archive:
+        type: boolean
+        default: true
+        description: 关闭则只用合成提示音，即使已经下载了音效包。
+      bgm_volume:
+        type: number
+        default: 0.35
+        description: BGM 初始音量
+      sfx_volume:
+        type: number
+        default: 0.6
+        description: 音效初始音量
+    description: 音量只是游戏内设置面板滑杆的初始值；玩家拖过之后以 data/plugin_data/galgame/settings.json 为准。
+  tts:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 启用角色语音
+      provider:
+        type: string
+        default: auto
+        description: 发声方式
+      api_key:
+        type: string
+        default: ''
+        description: 留空复用 models.json 里 StepFun 预设的 Key，也可以填 STEPFUN_API_KEY 环境变量。
+      base_url:
+        type: string
+        default: https://api.stepfun.com/v1
+        description: Step Plan 用户改成 https://api.stepfun.com/step_plan/v1。
+      model:
+        type: string
+        default: stepaudio-3-tts
+        description: TTS 模型
+      voice:
+        type: string
+        default: yuanqishaonv
+        description: 玩家在游戏内设置里选的音色优先级更高。
+      clone_model:
+        type: string
+        default: step-tts-2
+        description: 文档支持 stepaudio-2.5-tts / step-tts-2 / step-tts-mini。
+      response_format:
+        type: string
+        default: mp3
+        description: 音频格式
+      sample_rate:
+        type: integer
+        default: 24000
+        description: 采样率
+      speed:
+        type: number
+        default: 1.0
+        description: 语速
+      volume:
+        type: number
+        default: 1.0
+        description: 音量
+      timeout:
+        type: integer
+        default: 60
+        description: 单次请求超时
+      cache_max:
+        type: integer
+        default: 600
+        description: 磁盘上最多保留多少段合成语音，0 表示不限制。
+      auto_play:
+        type: boolean
+        default: true
+        description: 台词出现时自动朗读
+      instruction:
+        type: string
+        default: 用温柔、轻快、带一点俏皮的少女语气朗读，像在跟喜欢的人说话，语速自然。
+        description: 交给 stepaudio-3-tts 的自然语言指令；只有 stepaudio-2.5 / stepaudio-3 系列会用到。
+      plugin_max_chars:
+        type: integer
+        default: 180
+        description: tts 插件不喜欢长输入，超出部分会被截断。
+      emotion_instructions:
+        type: object
+        fields:
+          normal:
+            type: string
+            default: 语气平静温柔。
+          smile:
+            type: string
+            default: 嘴角带着笑意，声音轻快。
+          happy:
+            type: string
+            default: 开心得语调上扬，尾音带着笑。
+          shy:
+            type: string
+            default: 害羞地小声说话，气息有点不稳。
+          sad:
+            type: string
+            default: 声音低下去，带一点鼻音。
+          surprised:
+            type: string
+            default: 惊讶地轻轻吸气，语速变快。
+          angry:
+            type: string
+            default: 鼓起脸颊，语气带着不服气。
+          think:
+            type: string
+            default: 若有所思地放慢语速。
+          love:
+            type: string
+            default: 声音软下来，像在耳边低语。
+          question:
+            type: string
+            default: 带着疑问的上扬尾音。
+          sigh:
+            type: string
+            default: 轻轻叹气，语气放松。
+        description: '按表情追加到全局指导后面，例如 {"shy": "害羞地小声说话"}；拼起来超过 480 字会被截断。'
+    description: 角色语音（阶跃星辰 StepFun / 现有 tts 插件）
+  branch:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 允许 AI 续写
+      max_nodes:
+        type: integer
+        default: 600
+        description: 每个剧本保留的即兴节点上限
+      context_messages:
+        type: integer
+        default: 16
+        description: 续写回放条数
+      options:
+        type: integer
+        default: 3
+        description: 每次生成几个选项
+      offline_text:
+        type: string
+        default: （她眨了眨眼，像是在重新组织语言）……唔，那我们换个话题，好不好？
+        description: 模型不可用时的兜底台词
+      scene_change:
+        type: boolean
+        default: true
+        description: 走出房间、入夜、下雨这类转场会重新作图；同一地点沿用上一张。
+      scene_reuse_ratio:
+        type: number
+        default: 0.72
+        description: 两句背景描述相似到这个程度就视为同一地点，直接沿用上一张图。
+      suggest:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 自由对话与自定义选项里，由模型给出几条玩家可以做的事。
+          count:
+            type: integer
+            default: 3
+            description: 一次给几条建议
+          offline:
+            type: array
+            default:
+              - 轻轻握住她的手
+              - 笑着把话题岔开
+              - 什么也不说，安静地看着她
+            items:
+              type: string
+            description: 模型不可用时直接显示这些，按钮不会变成点了没反应。
+        description: 「让 AI 想几个」：自由对话/自定义选项里，由模型给出玩家可以做的事
+    description: AI 即兴续写：玩家可以自己写选项，模型接着往下写
+  tools:
+    type: boolean
+    default: true
+    description: 关闭后模型不会主动提游戏、也拿不到地址；/galgame 命令照旧可用。
+config_ui:
+  title: 视觉小说
+  subtitle: 独立端口的 Galgame 前端 · 剧本 / 绘图 / 语音 / 即兴续写
+  icon: 🎮
+  layout: tabs
+  columns: 2
+  theme:
+    accent: '#e879a6'
+    radius: 12px
+  sections:
+    - id: basics
+      title: 服务
+      icon: 🌸
+      description: 游戏页面是插件自己的 HTTP 服务，和 WebUI 不走同一个端口
+      fields:
+        - key: _basics_help
+          type: static
+          width: full
+          text: "打开游戏    http://127.0.0.1:8096/（开了「自动打开浏览器」会在启动时弹出）\n构建前端    cd plugins/galgame/frontend && npm install && npm run build\n抓音效包    /galgame fetch-audio（蔚蓝档案音效，落到 data/，不随仓库分发）\n健康检查    /galgame status（剧本 / 音效 / 绘图 / 语音）\n端口被占用会自动顺延到下一个空闲端口，实际地址写在日志与 /galgame 里。"
+        - key: enabled
+          type: switch
+          label: 启用插件
+          width: third
+          help: 关闭后不启动前端，也不注册 /galgame 命令与 open_galgame 工具。
+        - key: server.port
+          type: number
+          label: 前端端口
+          width: third
+          min: 1
+          max: 65535
+        - key: server.open_browser
+          type: switch
+          label: 启动时打开浏览器
+          width: third
+        - key: server.host
+          type: text
+          label: 监听地址
+          width: third
+          monospace: true
+          placeholder: 0.0.0.0
+          help: 0.0.0.0 允许同局域网的平板 / 手机访问；只在本机玩就填 127.0.0.1。
+        - key: tools
+          type: switch
+          label: 把 open_galgame 工具交给模型
+          width: third
+          help: 关闭后模型不会主动提游戏、也拿不到地址；/galgame 命令照旧可用。
+    - id: story
+      title: 剧本与角色
+      icon: 📖
+      description: 这里填的是「默认角色」；每个剧本可以在自己的 character 块里覆盖名字、称呼、立绘与音色
+      fields:
+        - key: story.default
+          type: select
+          label: 默认剧本
+          width: half
+          options:
+            - value: default
+              label: 猫宫千雪 · 缘结绘卷
+            - value: miyu
+              label: 白羽美优 · 雨停之前
+            - value: weiyou
+              label: 未有 · 凌晨一点的编译
+          help: 对应 plugins/galgame/story/<id>.json；自定义剧本填自己的 id 也行，标题页里还能随时切换。
+        - key: story.replay_messages
+          type: number
+          label: 对话回放条数
+          width: third
+          min: 2
+          max: 200
+          unit: 条
+          help: 自由对话与即兴续写时，喂给模型最近多少条消息。
+        - key: story.offline_reply
+          type: textarea
+          label: 模型不可用时的兜底台词
+          width: full
+          rows: 2
+        - key: character.name
+          type: text
+          label: 角色名
+          width: third
+        - key: character.display_name
+          type: text
+          label: 对话框显示名
+          width: third
+        - key: character.address_user
+          type: text
+          label: 对角色的称呼
+          width: third
+          placeholder: 主人
+        - key: character.voice
+          type: text
+          label: 默认音色 ID
+          width: half
+          monospace: true
+          placeholder: yuanqishaonv
+          help: StepFun 官方音色或复刻音色；剧本里的 character.voice 优先级更高，留空则跟随剧本。
+        - key: character.emotions
+          type: tags
+          label: 情绪标签
+          width: half
+          placeholder: 回车添加，如 smile
+          help: 前端能渲染的表情；第一个作为默认表情。剧本里写了同名表情才会换立绘。
+        - key: character.sprite_prompt
+          type: textarea
+          label: 立绘外观描述
+          width: full
+          rows: 4
+          help: 固定外观部分，生成立绘时会自动拼接当前情绪的片段与构图指令；不用写背景，插件会自己加纯色幕布并抠掉。
+    - id: voice
+      title: 角色语音
+      icon: 🗣️
+      description: 默认走阶跃星辰 StepFun，没有 Key 时回落到已有的 tts 插件
+      fields:
+        - key: _voice_help
+          type: static
+          width: full
+          text: "auto = 有 StepFun Key 就用 StepFun，否则用 tts 插件；stepfun = 只用 StepFun；\nplugin = 只用 tts 插件。api_key 留空会自动复用 data/models/models.json 里\nStepFun 预设的 Key，所以通常只需要确认 model 与 voice。"
+        - key: tts.enabled
+          type: switch
+          label: 启用角色语音
+          width: third
+        - key: tts.auto_play
+          type: switch
+          label: 台词出现时自动朗读
+          width: third
+        - key: tts.provider
+          type: radio
+          label: 发声方式
+          width: third
+          options:
+            - value: auto
+              label: 自动
+            - value: stepfun
+              label: StepFun
+            - value: plugin
+              label: tts 插件
+        - key: tts.api_key
+          type: password
+          label: StepFun API Key
+          width: full
+          visible_if: tts.provider != "plugin"
+          help: 留空复用 models.json 里 StepFun 预设的 Key，也可以填 STEPFUN_API_KEY 环境变量。
+        - key: tts.base_url
+          type: text
+          label: Base URL
+          width: half
+          monospace: true
+          placeholder: https://api.stepfun.com/v1
+          visible_if: tts.provider != "plugin"
+          help: Step Plan 用户改成 https://api.stepfun.com/step_plan/v1。
+        - key: tts.model
+          type: text
+          label: TTS 模型
+          width: half
+          monospace: true
+          placeholder: stepaudio-3-tts
+          visible_if: tts.provider != "plugin"
+        - key: tts.voice
+          type: text
+          label: 默认音色 ID
+          width: half
+          monospace: true
+          placeholder: yuanqishaonv
+          help: 玩家在游戏内设置里选的音色优先级更高。
+        - key: tts.clone_model
+          type: text
+          label: 音色克隆模型
+          width: half
+          monospace: true
+          placeholder: step-tts-2
+          visible_if: tts.provider != "plugin"
+          help: 文档支持 stepaudio-2.5-tts / step-tts-2 / step-tts-mini。
+        - key: tts.speed
+          type: slider
+          label: 语速
+          min: 0.5
+          max: 2
+          step: 0.05
+          visible_if: tts.provider != "plugin"
+        - key: tts.volume
+          type: slider
+          label: 音量
+          min: 0.1
+          max: 2
+          step: 0.05
+          visible_if: tts.provider != "plugin"
+        - key: tts.response_format
+          type: select
+          label: 音频格式
+          options:
+            - value: mp3
+              label: mp3
+            - value: wav
+              label: wav
+            - value: opus
+              label: opus
+            - value: pcm
+              label: pcm
+          visible_if: tts.provider != "plugin"
+        - key: tts.sample_rate
+          type: select
+          label: 采样率
+          options:
+            - value: 16000
+              label: 16 kHz
+            - value: 24000
+              label: 24 kHz
+            - value: 32000
+              label: 32 kHz
+            - value: 44100
+              label: 44.1 kHz
+            - value: 48000
+              label: 48 kHz
+          visible_if: tts.provider != "plugin"
+        - key: tts.timeout
+          type: number
+          label: 单次请求超时
+          unit: 秒
+          min: 5
+          max: 600
+        - key: tts.cache_max
+          type: number
+          label: 语音缓存上限
+          min: 0
+          unit: 段
+          help: 磁盘上最多保留多少段合成语音，0 表示不限制。
+        - key: tts.plugin_max_chars
+          type: number
+          label: 走 tts 插件时单次朗读字数
+          min: 0
+          unit: 字
+          visible_if: tts.provider != "stepfun"
+          help: tts 插件不喜欢长输入，超出部分会被截断。
+        - key: tts.instruction
+          type: textarea
+          label: 全局语气指导
+          width: full
+          rows: 3
+          visible_if: tts.provider != "plugin"
+          help: 交给 stepaudio-3-tts 的自然语言指令；只有 stepaudio-2.5 / stepaudio-3 系列会用到。
+        - key: tts.emotion_instructions
+          type: json
+          label: 各情绪的语气片段
+          width: full
+          visible_if: tts.provider != "plugin"
+          help: '按表情追加到全局指导后面，例如 {"shy": "害羞地小声说话"}；拼起来超过 480 字会被截断。'
+    - id: art
+      title: AI 绘图
+      icon: 🎨
+      description: 背景与立绘由 image_gen 现场生成，默认直接复用它的 API 配置
+      fields:
+        - key: autodraw.enabled
+          type: switch
+          label: 允许自动作图
+          width: third
+          help: 关闭后舞台只有渐变背景与占位立绘。
+        - key: autodraw.use_image_gen_config
+          type: switch
+          label: 复用 image_gen 的凭证
+          width: third
+          help: 关闭后只用下面填的 api_key / base_url / model。
+        - key: autodraw.prefetch
+          type: switch
+          label: 启动时预生成
+          width: third
+          help: 后台先把前几幕背景与常驻表情画好，进游戏时不用干等。
+        - key: autodraw.api_key
+          type: password
+          label: 图片 API Key
+          width: full
+          help: 留空跟随 image_gen / IMAGE_API_KEY 环境变量。
+        - key: autodraw.base_url
+          type: text
+          label: Base URL
+          width: half
+          monospace: true
+          placeholder: https://api.siliconflow.cn/v1
+        - key: autodraw.model
+          type: text
+          label: 图片模型
+          width: half
+          monospace: true
+          placeholder: 留空跟随 image_gen
+        - key: autodraw.background_size
+          type: text
+          label: 背景尺寸
+          width: third
+          monospace: true
+          placeholder: 1536x864
+        - key: autodraw.sprite_size
+          type: text
+          label: 立绘尺寸
+          width: third
+          monospace: true
+          placeholder: 768x1152
+        - key: autodraw.sprite_cutout
+          type: switch
+          label: 立绘去背
+          width: third
+          help: 立绘画在纯色幕布上，生成后本地抠成透明 PNG，对话框左下角就不再有卡片边框。
+        - key: autodraw.sprite_key_color
+          type: text
+          label: 幕布颜色
+          width: third
+          monospace: true
+          placeholder: '#00b140'
+          visible_if: autodraw.sprite_cutout
+          help: 提示词与抠图共用这个值；作品里大量出现的浅色（白、米色）不要选，容易把角色一起抠掉。
+        - key: autodraw.timeout
+          type: number
+          label: 单张超时
+          width: third
+          unit: 秒
+          min: 10
+          max: 900
+        - key: autodraw.max_images
+          type: number
+          label: 磁盘图片上限
+          width: third
+          min: 0
+          unit: 张
+          help: 0 表示不限制；超出后按时间删掉最旧的生成图。
+        - key: autodraw.num_inference_steps
+          type: number
+          label: 采样步数
+          width: third
+          min: 1
+          max: 100
+          nullable: true
+        - key: autodraw.guidance_scale
+          type: number
+          label: 提示词权重
+          width: third
+          min: 0
+          max: 30
+          step: 0.1
+          nullable: true
+          help: 不同接口支持不一（seedream 等不接受），留空就不发这个参数。
+        - key: autodraw.prefetch_backgrounds
+          type: number
+          label: 预生成背景数
+          width: third
+          min: 0
+          max: 50
+          visible_if: autodraw.prefetch
+        - key: autodraw.prefetch_sprites
+          type: tags
+          label: 预生成的表情
+          width: third
+          placeholder: 回车添加，如 normal
+          visible_if: autodraw.prefetch
+        - key: autodraw.reuse_similar
+          type: switch
+          label: 近似背景直接复用
+          width: third
+          help: 模型把同一间屋子换个说法时不再重画一次。
+        - key: autodraw.reuse_ratio
+          type: slider
+          label: 复用相似度门槛
+          min: 0.1
+          max: 0.99
+          step: 0.01
+          visible_if: autodraw.reuse_similar
+          help: 越大越保守；0.72 只复用几乎同一句描述的背景。
+        - key: autodraw.negative_prompt
+          type: textarea
+          label: 负向提示词
+          width: full
+          rows: 3
+        - key: autodraw.style_suffix
+          type: textarea
+          label: 风格后缀
+          width: full
+          rows: 2
+          help: 拼在每条绘图提示词末尾，统一画风。
+    - id: branch
+      title: AI 即兴续写
+      icon: 🌿
+      description: 玩家自己写一句之后，由主模型接着把剧情写下去
+      fields:
+        - key: _branch_help
+          type: static
+          width: full
+          text: "续写会带上剧本的 character.persona、最近若干条对话、当前好感度与背景，\n生成的新节点写到 data/plugin_data/galgame/dynamic/<剧本>.json，存档 / 重启都在。\n想清空某个剧本的即兴内容：/galgame clear-branch。"
+        - key: branch.enabled
+          type: switch
+          label: 允许 AI 续写
+          width: third
+        - key: branch.scene_change
+          type: switch
+          label: 转场时自动换背景
+          width: third
+          help: 走出房间、入夜、下雨这类转场会重新作图；同一地点沿用上一张。
+        - key: branch.options
+          type: number
+          label: 每次生成几个选项
+          width: third
+          min: 2
+          max: 4
+        - key: branch.context_messages
+          type: number
+          label: 续写回放条数
+          width: third
+          min: 4
+          max: 100
+          unit: 条
+        - key: branch.max_nodes
+          type: number
+          label: 每个剧本保留的即兴节点上限
+          width: third
+          min: 10
+          max: 10000
+        - key: branch.scene_reuse_ratio
+          type: slider
+          label: 场景相似度门槛
+          min: 0.1
+          max: 0.99
+          step: 0.01
+          visible_if: branch.scene_change
+          help: 两句背景描述相似到这个程度就视为同一地点，直接沿用上一张图。
+        - key: branch.offline_text
+          type: textarea
+          label: 模型不可用时的兜底台词
+          width: full
+          rows: 2
+        - key: branch.suggest.enabled
+          type: switch
+          label: 「让 AI 想几个」按钮
+          width: third
+          help: 自由对话与自定义选项里，由模型给出几条玩家可以做的事。
+        - key: branch.suggest.count
+          type: number
+          label: 一次给几条建议
+          width: third
+          min: 2
+          max: 4
+          visible_if: branch.suggest.enabled
+        - key: branch.suggest.offline
+          type: tags
+          label: 兜底建议
+          width: full
+          placeholder: 回车添加，如 轻轻握住她的手
+          visible_if: branch.suggest.enabled
+          help: 模型不可用时直接显示这些，按钮不会变成点了没反应。
+    - id: audio
+      title: 音效与音量
+      icon: 🔊
+      description: UI 音效、BGM 与情绪音；音量只是初始值，游戏内设置面板可以随时覆盖
+      fields:
+        - key: _audio_help
+          type: static
+          width: full
+          text: "音效包需要先下载：/galgame fetch-audio（约 20MB，落到\ndata/plugin_data/galgame/audio/ba）。没有音效包时自动回落到程序合成的提示音，\n游戏照常可玩。音量滑杆的默认值写进 data/plugin_data/galgame/settings.json，\n玩家在游戏内拖过之后就以那边为准。"
+        - key: audio.use_blue_archive
+          type: switch
+          label: 优先使用蔚蓝档案音效包
+          width: third
+          help: 关闭则只用合成提示音，即使已经下载了音效包。
+        - key: audio.bgm_volume
+          type: slider
+          label: BGM 初始音量
+          min: 0
+          max: 1
+          step: 0.01
+        - key: audio.sfx_volume
+          type: slider
+          label: 音效初始音量
+          min: 0
+          max: 1
+          step: 0.01

@@ -1,0 +1,88 @@
+title: Skills
+description: 技能（Skill）插件：Markdown 操作手册 + 草稿/发布工作流。
+fields:
+  enabled:
+    type: boolean
+    default: true
+  debug:
+    type: boolean
+    default: false
+  data_dir:
+    type: string
+    default: ''
+  search_dirs:
+    type: array
+    default: []
+    items:
+      type: string
+    description: 只读的内置/共享技能目录，按顺序扫描；同名时用户目录优先。默认为空。 每个目录结构应为 <dir>/<skill-id>/SKILL.md
+  draft_ttl_days:
+    type: integer
+    default: 30
+    description: 草稿保留天数，超期由 prune 清理；0 表示不自动清理
+  install:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      allow_network:
+        type: boolean
+        default: true
+      allow_git:
+        type: boolean
+        default: true
+      allow_local_path:
+        type: boolean
+        default: true
+      allowed_hosts:
+        type: array
+        default: []
+        items:
+          type: string
+      max_bytes:
+        type: integer
+        default: 5000000
+      max_files:
+        type: integer
+        default: 200
+      overwrite:
+        type: boolean
+        default: false
+      require_approval:
+        type: boolean
+        default: false
+      auto_enable:
+        type: boolean
+        default: true
+      timeout:
+        type: integer
+        default: 60
+    description: 技能安装：允许 AI 用 install_skill 从 URL / zip / tar.gz / Git 仓库 / 本地目录直接安装技能。安装会先把内容落到临时目录校验，成功后原子移入 skills/；覆盖同名技能或卸载时会先备份到 state/skill-archive/。
+  system_injection:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      max_skills:
+        type: integer
+        default: 30
+      text:
+        type: string
+        default: 你拥有可加载的技能（Skill）：每个技能是一份 Markdown 操作手册。 当用户请求与某个技能的描述匹配时，先用 load_skill 载入它， 再严格按手册中的步骤和工具执行。
+  server:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      host:
+        type: string
+        default: 0.0.0.0
+      port:
+        type: integer
+        default: 8094
+      token:
+        type: string
+        default: ''

@@ -544,6 +544,10 @@ fields:
 `config_dir` 可指定配置目录名（默认与插件包同名），`file` 可改成 `config.json`。完整格式与
 API 见 [`plugin-config-schema.md`](plugin-config-schema.md)。
 
+**约定：每个有配置项的插件都应该在插件包根目录放一份 schema**（内置插件已全部补齐），这样
+新用户删掉 `plugins/config/<插件>/` 后还能自动得到一份完整默认配置。配置根节点是数组时
+（例如 MCP 服务器列表），用 `root: array` + `items` + `default: []` 描述。
+
 
 ## 国际化（i18n）
 

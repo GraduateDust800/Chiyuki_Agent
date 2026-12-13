@@ -1,0 +1,1281 @@
+title: 语音合成
+description: 让千雪开口说话 · 多服务商自动降级 · StepFun 音色克隆
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 关闭后工具与 /tts 命令都不可用。
+  debug:
+    type: boolean
+    default: true
+    description: 输出服务商选择、缓存命中等细节。
+  data_dir:
+    type: string
+    default: ''
+    description: 留空使用 data/plugin_data/tts
+  trigger:
+    type: object
+    fields:
+      auto:
+        type: boolean
+        default: true
+        description: 打开的回复会额外发一条语音（QQ）。按字符计费，请留意用量。
+      platforms:
+        type: array
+        default:
+          - qq
+        items:
+          type: string
+        description: 目前支持 qq。
+      min_chars:
+        type: integer
+        default: 6
+        description: 太短的回复（“好”“嗯”）不朗读。
+      max_chars:
+        type: integer
+        default: 0
+        description: 超过则整条跳过，0 表示不限制。
+      after_reply:
+        type: boolean
+        default: true
+        description: 打开后语音一定排在整条回复的最后一条文字后面；关闭则只按下面的固定延迟，长回复时语音可能插在中间。
+      reply_timeout:
+        type: integer
+        default: 20
+        description: 迟迟没收到「文字已发完」的信号时，超过这个时间就照常发语音；0 表示一直等。
+      delay:
+        type: number
+        default: 1.2
+        description: 文字发完之后再等这么久才发语音，避免最后一条气泡后面紧贴着语音条。
+      skip_contains:
+        type: array
+        default:
+          - '[图片]'
+          - '[表情包'
+          - '[语音]'
+          - '[文件]'
+          - '[合并转发]'
+        items:
+          type: string
+  text:
+    type: object
+    fields:
+      mode:
+        type: string
+        default: llm
+        description: 直接朗读会剥掉 Markdown、表情、动作描写与各类标记。
+      target_language:
+        type: string
+        default: zh
+        description: 朗读语言
+      max_input_chars:
+        type: integer
+        default: 5000
+        description: 送改写的原文上限
+      punctuation:
+        type: string
+        default: 。
+        description: 朗读稿没有句末标点时补上，留空则不补。
+      remove_actions:
+        type: boolean
+        default: true
+        description: 删除 *叹气*、（笑）这类括号里的表演文字。
+      llm:
+        type: object
+        fields:
+          base_url:
+            type: string
+            default: https://api.deepseek.com/v1
+            description: 改写模型 Base URL
+          api_key:
+            type: string
+            default: ''
+            description: 改写模型 API Key
+          model:
+            type: string
+            default: deepseek-flash
+            description: 改写模型
+          timeout:
+            type: number
+            default: 90.0
+          temperature:
+            type: number
+            default: 0.3
+          max_chars:
+            type: integer
+            default: 5000
+            description: 朗读稿上限
+          segments:
+            type: boolean
+            default: true
+            description: 模型改写时让它把朗读稿拆成 JSON 数组，每段一条语音；不勾选则整段朗读。
+          stream:
+            type: boolean
+            default: true
+            description: 以 SSE 读取模型返回的 JSON 数组，第一段一写完就开始合成；网关不支持流式时会自动退回整段请求。
+          max_segments:
+            type: integer
+            default: 3
+            description: 超过这个段数会把后面几段并进最后一条。
+          min_segment_chars:
+            type: integer
+            default: 4
+          segment_prompt:
+            type: string
+            default: "请把上面的朗读稿按自然的语气停顿分成 1~{max_segments} 段，每段是一句或几句完整的话，单段不超过 {segment_chars} 个字。\n只输出一个 JSON 字符串数组，例如 [\"第一段。\", \"第二段。\"]，不要代码块、不要注释、不要任何解释。"
+            description: 追加在改写提示词后面。可用占位符：{max_segments}（段数上限）、{segment_chars}（单段字数上限）。
+          prompt:
+            type: string
+            default: "你是语音合成前的朗读稿改写器。把下面的助手回复改写成适合用{language}自然朗读的口语文本。\n要求：\n1. 只输出朗读稿本身，不要解释、标题、Markdown、引号或代码块；\n2. 不要出现表情符号、颜文字、动作或心理描写（如 *叹气*、（笑））、括号备注、URL、文件名、代码；\n3. 保留原意、符合角色的说话风格、语气与情绪，可以为了顺口做少量增删，不要添加原文没有的信息；\n4. 使用{language}口语，长度尽量不超过{max_chars}个字。\n助手回复：\n{text}"
+            description: 可用占位符：{language}（朗读语言）、{max_chars}（长度上限）、{text}（回复原文）。
+          thinking:
+            type: boolean
+            default: true
+            description: 推理模型会先思考几秒，这段时间一句语音也出不来；关掉它首段能快好几秒。 只在改写需要更强理解时才打开。
+      direct:
+        type: object
+        fields:
+          max_chars:
+            type: integer
+            default: 102367
+            description: 直接朗读长度上限
+          segments:
+            type: string
+            default: sentence
+            description: 按句子分片会把每句话（凑够一定长度后）单独发一条语音；仅按长度切分只在超过「每段字数」时才切。
+          min_chars:
+            type: integer
+            default: 8
+            description: 短于这个长度的句子会并进上一段，避免出现半秒钟的碎片语音。
+  providers:
+    type: object
+    fields:
+      order:
+        type: array
+        default:
+          - stepfun
+          - deepseek
+        items:
+          type: string
+        description: 可选：deepseek / stepfun / gpt_sovits / openai / openai_compatible / local
+      deepseek:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 启用 DeepSeek 原生 TTS
+          base_url:
+            type: string
+            default: https://api.deepseek.com
+          endpoint:
+            type: string
+            default: /v1/tools/tts
+          api_key:
+            type: string
+            default: ''
+            description: DeepSeek API Key
+          voice_id:
+            type: string
+            default: stella
+            description: 音色
+          format:
+            type: string
+            default: wav
+            description: 返回格式
+          timeout:
+            type: number
+            default: 120.0
+            description: http = POST /v1/tools/tts（边收边读流式响应）；websocket = wss 流式推文本
+          transport:
+            type: string
+            default: http
+            description: HTTP 边收边看，收到完整音频再投递；WebSocket 把文本按句子推过去、 音频帧一到就收，点停止能立刻让服务端停手（需要 websockets 包）。
+          ws_chunk_chars:
+            type: integer
+            default: 10
+            description: 每次推送的文本长度，越小首句出声越早、请求也越碎。
+      stepfun:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: POST /audio/speech；支持官方音色、语气指令与音色克隆。
+          base_url:
+            type: string
+            default: https://api.stepfun.com/v1
+            description: Base URL
+          api_key:
+            type: string
+            default: ''
+            description: 依次回退 STEPFUN_API_KEY / STEP_API_KEY，再复用 data/models/models.json 里指向 api.stepfun.com 的预设。
+          model:
+            type: string
+            default: stepaudio-3-tts
+            description: 合成模型
+          voice:
+            type: string
+            default: linjiameimei
+            description: 官方音色 id 或复刻音色 id。试听与克隆在控制面板（6702）的「音色」页。
+          clone_model:
+            type: string
+            default: step-tts-2
+            description: 只在控制面板创建复刻音色时使用，不影响日常合成。
+          response_format:
+            type: string
+            default: wav
+            description: 返回格式
+          sample_rate:
+            type: integer
+            default: 24000
+            description: 采样率
+          speed:
+            type: number
+            default: 1.0
+            description: 语速
+          volume:
+            type: number
+            default: 1.0
+            description: 音量
+          instruction:
+            type: string
+            default: ''
+            description: 用自然语言描述怎么念，例如「用温柔、轻快的少女语气朗读，语速自然。」；stepaudio-2.5 / 3 支持。
+          text_normalization:
+            type: string
+            default: enhanced
+            description: 文本规范化
+          extra:
+            type: object
+            fields: {}
+            description: 额外请求字段（JSON）
+          timeout:
+            type: number
+            default: 60.0
+            description: 超时
+        description: StepFun 开放平台：POST /audio/speech。音色可以是官方音色，也可以是 在控制面板里克隆出来的音色 id；语气由 instruction 描述（stepaudio-2.5 / stepaudio-3 支持，旧模型会忽略）。
+      openai:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: false
+            description: 启用 OpenAI
+          base_url:
+            type: string
+            default: https://api.openai.com/v1
+          api_key:
+            type: string
+            default: ''
+            description: OpenAI API Key
+          model:
+            type: string
+            default: gpt-4o-mini-tts
+            description: 模型
+          voice:
+            type: string
+            default: alloy
+            description: 音色
+          response_format:
+            type: string
+            default: wav
+          speed:
+            type: number
+            default: 1.0
+          instructions:
+            type: string
+            default: ''
+          timeout:
+            type: number
+            default: 120.0
+      openai_compatible:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 启用 OpenAI 兼容服务
+          base_url:
+            type: string
+            default: ''
+            description: Base URL
+          api_key:
+            type: string
+            default: ''
+            description: API Key
+          model:
+            type: string
+            default: ''
+            description: 模型
+          voice:
+            type: string
+            default: ''
+            description: 音色
+          response_format:
+            type: string
+            default: wav
+          speed:
+            type: number
+            default: 1.0
+          extra:
+            type: object
+            fields: {}
+          timeout:
+            type: number
+            default: 120.0
+      gpt_sovits:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: false
+            description: 使用 GPT-SoVITS 自带的 api_v2.py（不是 OpenAI 兼容协议）。
+          base_url:
+            type: string
+            default: http://127.0.0.1:9880
+            description: GPT-SoVITS 地址
+          endpoint:
+            type: string
+            default: /tts
+          api_key:
+            type: string
+            default: ''
+          gpt_weights:
+            type: string
+            default: ''
+            description: 面板里切换过的权重（仅记录；实际切换通过 /set_*_weights 接口完成）
+          sovits_weights:
+            type: string
+            default: ''
+          ref_audio_path:
+            type: string
+            default: ''
+            description: 填 GPT-SoVITS 服务器机器上的路径（不是本机路径）。可在面板里点选。
+          aux_ref_audio_paths:
+            type: array
+            default: []
+            items:
+              type: string
+          prompt_text:
+            type: string
+            default: ''
+            description: 参考音频里说的那句话，越准确音色越稳。
+          prompt_lang:
+            type: string
+            default: zh
+            description: 参考音频语言
+          text_lang:
+            type: string
+            default: auto
+            description: 合成语言
+          text_split_method:
+            type: string
+            default: cut5
+            description: 分句方式
+          media_type:
+            type: string
+            default: wav
+          streaming_mode:
+            type: integer
+            default: 0
+            description: 流式模式
+          speed_factor:
+            type: number
+            default: 1.0
+            description: 语速
+          top_k:
+            type: integer
+            default: 15
+            description: top_k
+          top_p:
+            type: number
+            default: 1.0
+            description: top_p
+          temperature:
+            type: number
+            default: 1.0
+            description: 温度
+          seed:
+            type: integer
+            default: -1
+          batch_size:
+            type: integer
+            default: 1
+          sample_rate:
+            type: integer
+            default: 32000
+          extra:
+            type: object
+            fields: {}
+          timeout:
+            type: number
+            default: 180.0
+            description: 超时
+        description: GPT-SoVITS 原生协议（api_v2.py）：POST /tts，每次请求都带参考音频。 它不兼容 /v1/audio/speech，所以不能填到 openai_compatible 里。
+      local:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: false
+            description: 启用本地服务
+          base_url:
+            type: string
+            default: http://127.0.0.1:8000/v1
+            description: 本地 Base URL
+          api_key:
+            type: string
+            default: ''
+          model:
+            type: string
+            default: tts-1
+          voice:
+            type: string
+            default: alloy
+          response_format:
+            type: string
+            default: wav
+          timeout:
+            type: number
+            default: 120.0
+          command:
+            type: string
+            default: ''
+            description: 支持占位符 {input}（文本临时文件）、{output}（输出路径）、{language}；文本同时经 stdin 传入。
+  audio:
+    type: object
+    fields:
+      qq_format:
+        type: string
+        default: silk
+        description: SILK 需要 pilk；MP3 交给协议端转码。
+      sample_rate:
+        type: integer
+        default: 24000
+        description: SILK 编码常用 24000。
+      convert_mp3:
+        type: boolean
+        default: true
+        description: WebUI / CLI 播放用。
+      mp3_bitrate:
+        type: string
+        default: 64k
+      split_chars:
+        type: integer
+        default: 170
+        description: 长文本按句子切成多条语音。
+      max_voices:
+        type: integer
+        default: 3
+        description: 超出部分会并进最后一条，不会丢掉内容。
+      pipeline:
+        type: boolean
+        default: false
+        description: 打开后合成下一段的同时就在发上一段，多段回复整体更快；关闭则逐段「合成完再发」。
+      max_seconds:
+        type: integer
+        default: 120
+      cache:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 缓存相同文本
+          max_items:
+            type: integer
+            default: 200
+            description: 缓存文件上限
+  delivery:
+    type: object
+    fields:
+      qq:
+        type: boolean
+        default: true
+        description: QQ 会话发语音条
+      webui_link:
+        type: boolean
+        default: true
+        description: 其他前端返回链接
+      link_template:
+        type: string
+        default: 🎧 语音：{url}
+        description: 链接模板
+  web:
+    type: object
+    fields:
+      button:
+        type: boolean
+        default: true
+        description: 关闭后气泡下不再出现喇叭（工具 / 命令仍可正常使用）。
+      mode:
+        type: string
+        default: llm
+        description: 原文直读不额外调用模型，按回复本身的语言朗读；模型改写会先翻成下面的语言。
+      max_chars:
+        type: integer
+        default: 0
+        description: 超过这个长度的回复不显示喇叭（避免又长又贵的朗读），0 表示不限制。
+      language:
+        type: string
+        default: ja
+        description: 只在模型改写时生效；跟随「朗读内容」的选项见上一页。
+      stream:
+        type: boolean
+        default: true
+        description: 打开后第一段合成完就开始播放，后面的段落边合成边接上；关闭则全部合成完再播放。
+  media:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 关闭后朗读链接退回 file_share（会出现在共享文件列表里）或内联音频。
+      host:
+        type: string
+        default: 0.0.0.0
+        description: 只给本机用就填 127.0.0.1；手机也要能听就保持 0.0.0.0。
+      port:
+        type: integer
+        default: 6703
+        description: 默认 6703（与语言合成管理面板 6702 同段，避开 8090–8095 的插件端口）。修改后重载插件生效。
+      public_base_url:
+        type: string
+        default: ''
+        description: 例如 http://192.168.1.100:6703；留空则用 http://127.0.0.1:6703。
+      token:
+        type: string
+        default: ''
+        description: 设置后播放链接自动带上 ?token=...
+      keep_seconds:
+        type: integer
+        default: 86400
+        description: 超过这个时间的朗读音频自动删除，0 表示不按时长清理。
+      keep_count:
+        type: integer
+        default: 500
+        description: 超出后按时间从旧到新删除，0 表示只靠时长清理。
+      fallback_file_share:
+        type: boolean
+        default: true
+        description: 关闭后播放服务器不可用时就只返回内联音频，绝不再写文件到 file_share。
+    description: ============================================================================= 语音文件服务（WebUI 朗读按钮的播放服务器） ============================================================================= 朗读音频以前走 file_share：每合成一段就复制一份到 data/plugin_data/file_share/served/，于是文件浏览页里全是朗读片段， 真正的产物（生成的曲子、报告、截图）被挤到后面去翻。 现在朗读音频单独存在 data/plugin_data/tts/web_audio/，由本插件自己的小 服务器提供播放链接：不列表、不进共享目录，过一段时间自动清理。
+  panel:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 关闭后不再占用端口；命令行参数 --no-tts-panel 可只对本次运行生效。
+      host:
+        type: string
+        default: 0.0.0.0
+        description: 只给本机用就保持 127.0.0.1；要让局域网访问再改成 0.0.0.0。
+      port:
+        type: integer
+        default: 6702
+        description: 默认 6702。修改后重载插件即可换端口（会先停掉旧面板）。
+config_ui:
+  title: 语音合成
+  subtitle: 让千雪开口说话 · 多服务商自动降级 · StepFun 音色克隆
+  icon: 🎙️
+  layout: sections
+  columns: 2
+  theme:
+    radius: 14px
+  css: "& {\n  background:\n    radial-gradient(820px 220px at 0% -12%,\n      color-mix(in oklab, var(--accent) 12%, transparent), transparent 72%);\n}\n& .cu-card { box-shadow: var(--surface-shadow); }\n& [data-cu-field=\"text.llm.prompt\"] textarea { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }\n& .cu-card h3 { letter-spacing: .3px; }\n"
+  sections:
+    - id: general
+      title: 基础
+      icon: 🎛️
+      fields:
+        - key: enabled
+          type: switch
+          label: 启用插件
+          help: 关闭后工具与 /tts 命令都不可用。
+        - key: debug
+          type: switch
+          label: 调试日志
+          help: 输出服务商选择、缓存命中等细节。
+        - key: trigger.auto
+          type: switch
+          label: 自动朗读每条回复
+          help: 打开的回复会额外发一条语音（QQ）。按字符计费，请留意用量。
+        - key: trigger.after_reply
+          type: switch
+          label: 等文字发完再发语音
+          help: 打开后语音一定排在整条回复的最后一条文字后面；关闭则只按下面的固定延迟，长回复时语音可能插在中间。
+          visible_if: trigger.auto
+        - key: trigger.reply_timeout
+          type: number
+          label: 等文字的时限
+          unit: 秒
+          min: 0
+          max: 120
+          step: 5
+          help: 迟迟没收到「文字已发完」的信号时，超过这个时间就照常发语音；0 表示一直等。
+          visible_if: trigger.auto && trigger.after_reply
+        - key: trigger.delay
+          type: number
+          label: 发送延迟
+          unit: 秒
+          min: 0
+          max: 10
+          step: 0.2
+          help: 文字发完之后再等这么久才发语音，避免最后一条气泡后面紧贴着语音条。
+          visible_if: trigger.auto
+        - key: trigger.min_chars
+          type: number
+          label: 最短长度
+          unit: 字
+          min: 0
+          max: 200
+          help: 太短的回复（“好”“嗯”）不朗读。
+          visible_if: trigger.auto
+        - key: trigger.max_chars
+          type: number
+          label: 最长长度
+          unit: 字
+          min: 0
+          max: 5000
+          help: 超过则整条跳过，0 表示不限制。
+          visible_if: trigger.auto
+    - id: script
+      title: 朗读内容
+      icon: ✍️
+      description: LLM 模式会多调用一次小模型，把回复改写成语调自然的朗读稿。
+      fields:
+        - key: text.mode
+          type: radio
+          label: 文本准备方式
+          options:
+            llm: LLM 改写
+            direct: 直接朗读
+          width: full
+          help: 直接朗读会剥掉 Markdown、表情、动作描写与各类标记。
+        - key: text.target_language
+          type: select
+          label: 朗读语言
+          options:
+            ja: 日语
+            zh: 中文
+            en: 英语
+            ko: 韩语
+            yue: 粤语
+          visible_if: text.mode == "llm"
+        - key: text.llm.max_chars
+          type: number
+          label: 朗读稿上限
+          unit: 字
+          min: 50
+          max: 2000
+          step: 10
+          visible_if: text.mode == "llm"
+        - key: text.llm.segments
+          type: switch
+          label: 分片返回（JSON 数组）
+          help: 模型改写时让它把朗读稿拆成 JSON 数组，每段一条语音；不勾选则整段朗读。
+          visible_if: text.mode == "llm"
+        - key: text.llm.stream
+          type: switch
+          label: 流式改写（边写边合成）
+          help: 以 SSE 读取模型返回的 JSON 数组，第一段一写完就开始合成；网关不支持流式时会自动退回整段请求。
+          visible_if: text.mode == "llm" && text.llm.segments
+        - key: text.llm.thinking
+          type: switch
+          label: 允许改写模型思考
+          help: 推理模型会先思考几秒，这段时间一句语音也出不来；关掉它首段能快好几秒。 只在改写需要更强理解时才打开。
+          visible_if: text.mode == "llm"
+        - key: text.llm.max_segments
+          type: number
+          label: 分片数量上限
+          min: 1
+          max: 10
+          help: 超过这个段数会把后面几段并进最后一条。
+          visible_if: text.mode == "llm" && text.llm.segments
+        - key: text.llm.first_segment_chars
+          type: number
+          label: 首段加速字数
+          unit: 字
+          min: 0
+          max: 170
+          step: 10
+          help: 第一段按句子边界再切短到这么多字，点下去一秒左右就能开口；0 表示不切。
+          visible_if: text.mode == "llm" && text.llm.segments
+        - key: text.llm.segment_prompt
+          type: textarea
+          label: 分片指令
+          rows: 4
+          width: full
+          monospace: true
+          help: 追加在改写提示词后面。可用占位符：{max_segments}（段数上限）、{segment_chars}（单段字数上限）。
+          visible_if: text.mode == "llm" && text.llm.segments
+        - key: text.llm.base_url
+          type: text
+          label: 改写模型 Base URL
+          placeholder: 留空复用摘要模型
+          visible_if: text.mode == "llm"
+        - key: text.llm.api_key
+          type: password
+          label: 改写模型 API Key
+          placeholder: 留空复用摘要模型
+          visible_if: text.mode == "llm"
+        - key: text.llm.model
+          type: text
+          label: 改写模型
+          placeholder: 留空复用摘要模型
+          visible_if: text.mode == "llm"
+        - key: text.llm.prompt
+          type: textarea
+          label: 改写提示词
+          rows: 8
+          width: full
+          monospace: true
+          help: 可用占位符：{language}（朗读语言）、{max_chars}（长度上限）、{text}（回复原文）。
+          visible_if: text.mode == "llm"
+        - key: text.max_input_chars
+          type: number
+          label: 送改写的原文上限
+          unit: 字
+          min: 200
+          max: 8000
+          step: 100
+          visible_if: text.mode == "llm"
+        - key: text.direct.max_chars
+          type: number
+          label: 直接朗读长度上限
+          unit: 字
+          min: 50
+          max: 3000
+          step: 50
+          visible_if: text.mode == "direct"
+        - key: text.direct.segments
+          type: radio
+          label: 分片方式
+          width: full
+          options:
+            sentence: 按句子分片
+            length: 仅按长度切分
+          help: 按句子分片会把每句话（凑够一定长度后）单独发一条语音；仅按长度切分只在超过「每段字数」时才切。
+          visible_if: text.mode == "direct"
+        - key: text.direct.min_chars
+          type: number
+          label: 最短成段
+          unit: 字
+          min: 0
+          max: 100
+          help: 短于这个长度的句子会并进上一段，避免出现半秒钟的碎片语音。
+          visible_if: text.mode == "direct" && text.direct.segments == "sentence"
+        - key: text.remove_actions
+          type: switch
+          label: 去掉动作描写
+          help: 删除 *叹气*、（笑）这类括号里的表演文字。
+        - key: text.punctuation
+          type: text
+          label: 句尾标点
+          help: 朗读稿没有句末标点时补上，留空则不补。
+    - id: providers
+      title: 语音服务商
+      icon: 🛰️
+      description: 按顺序尝试，第一个成功的生效；未填写的服务商会自动跳过。
+      columns: 1
+      fields:
+        - key: providers.order
+          type: tags
+          label: 尝试顺序
+          width: full
+          help: 可选：deepseek / stepfun / gpt_sovits / openai / openai_compatible / local
+        - key: providers.deepseek.enabled
+          type: switch
+          label: 启用 DeepSeek 原生 TTS
+        - key: providers.deepseek.api_key
+          type: password
+          label: DeepSeek API Key
+          placeholder: 留空复用主模型 Key
+          visible_if: providers.deepseek.enabled
+        - key: providers.deepseek.voice_id
+          type: select
+          label: 音色
+          options:
+            stella: stella（女声）
+            tide: tide（男声）
+          visible_if: providers.deepseek.enabled
+        - key: providers.deepseek.format
+          type: select
+          label: 返回格式
+          options:
+            wav: wav
+            pcm: pcm
+          visible_if: providers.deepseek.enabled
+        - key: providers.deepseek.transport
+          type: radio
+          label: 传输方式
+          options:
+            http: HTTP 流式收流
+            websocket: WebSocket 流式合成
+          width: full
+          visible_if: providers.deepseek.enabled
+          help: HTTP 边收边看，收到完整音频再投递；WebSocket 把文本按句子推过去、 音频帧一到就收，点停止能立刻让服务端停手（需要 websockets 包）。
+        - key: providers.deepseek.ws_chunk_chars
+          type: number
+          label: WebSocket 分句字数
+          unit: 字
+          min: 20
+          max: 500
+          step: 10
+          visible_if: providers.deepseek.enabled && providers.deepseek.transport == "websocket"
+          help: 每次推送的文本长度，越小首句出声越早、请求也越碎。
+        - key: providers.stepfun.enabled
+          type: switch
+          label: 启用 StepFun
+          help: POST /audio/speech；支持官方音色、语气指令与音色克隆。
+        - key: providers.stepfun.api_key
+          type: password
+          label: StepFun API Key
+          placeholder: 留空复用环境变量 / StepFun 模型预设
+          visible_if: providers.stepfun.enabled
+          help: 依次回退 STEPFUN_API_KEY / STEP_API_KEY，再复用 data/models/models.json 里指向 api.stepfun.com 的预设。
+        - key: providers.stepfun.base_url
+          type: text
+          label: Base URL
+          placeholder: https://api.stepfun.com/v1
+          visible_if: providers.stepfun.enabled
+        - key: providers.stepfun.model
+          type: text
+          label: 合成模型
+          placeholder: stepaudio-3-tts
+          visible_if: providers.stepfun.enabled
+        - key: providers.stepfun.voice
+          type: text
+          label: 音色
+          placeholder: yuanqishaonv / 复刻音色 id
+          visible_if: providers.stepfun.enabled
+          help: 官方音色 id 或复刻音色 id。试听与克隆在控制面板（6702）的「音色」页。
+        - key: _stepfun_voices_help
+          type: static
+          width: full
+          visible_if: providers.stepfun.enabled
+          text: "音色库、录音克隆与试听在控制面板 http://127.0.0.1:6702 的「音色」页完成；\n这里只保存聊天时使用哪一个音色（providers.stepfun.voice）。\n"
+        - key: providers.stepfun.response_format
+          type: select
+          label: 返回格式
+          options:
+            mp3: mp3
+            wav: wav
+            ogg: ogg
+            flac: flac
+          visible_if: providers.stepfun.enabled
+        - key: providers.stepfun.sample_rate
+          type: number
+          label: 采样率
+          unit: Hz
+          min: 8000
+          max: 48000
+          step: 1000
+          visible_if: providers.stepfun.enabled
+        - key: providers.stepfun.speed
+          type: number
+          label: 语速
+          min: 0.5
+          max: 2.0
+          step: 0.05
+          visible_if: providers.stepfun.enabled
+        - key: providers.stepfun.volume
+          type: number
+          label: 音量
+          min: 0
+          max: 2.0
+          step: 0.05
+          visible_if: providers.stepfun.enabled
+        - key: providers.stepfun.instruction
+          type: textarea
+          label: 语气指导
+          rows: 3
+          width: full
+          visible_if: providers.stepfun.enabled
+          help: 用自然语言描述怎么念，例如「用温柔、轻快的少女语气朗读，语速自然。」；stepaudio-2.5 / 3 支持。
+        - key: providers.stepfun.clone_model
+          type: text
+          label: 克隆模型
+          placeholder: step-tts-2
+          visible_if: providers.stepfun.enabled
+          help: 只在控制面板创建复刻音色时使用，不影响日常合成。
+        - key: providers.stepfun.text_normalization
+          type: select
+          label: 文本规范化
+          options:
+            enhanced: enhanced（推荐）
+            basic: basic
+          visible_if: providers.stepfun.enabled
+        - key: providers.stepfun.extra
+          type: json
+          label: 额外请求字段（JSON）
+          rows: 2
+          width: full
+          visible_if: providers.stepfun.enabled
+        - key: providers.stepfun.timeout
+          type: number
+          label: 超时
+          unit: 秒
+          min: 5
+          max: 600
+          step: 5
+          visible_if: providers.stepfun.enabled
+        - key: providers.openai.enabled
+          type: switch
+          label: 启用 OpenAI
+        - key: providers.openai.api_key
+          type: password
+          label: OpenAI API Key
+          visible_if: providers.openai.enabled
+        - key: providers.openai.model
+          type: text
+          label: 模型
+          placeholder: gpt-4o-mini-tts
+          visible_if: providers.openai.enabled
+        - key: providers.openai.voice
+          type: text
+          label: 音色
+          placeholder: alloy / nova / shimmer …
+          visible_if: providers.openai.enabled
+        - key: providers.openai_compatible.enabled
+          type: switch
+          label: 启用 OpenAI 兼容服务
+        - key: providers.openai_compatible.base_url
+          type: text
+          label: Base URL
+          placeholder: https://example.com/v1
+          visible_if: providers.openai_compatible.enabled
+        - key: providers.openai_compatible.api_key
+          type: password
+          label: API Key
+          visible_if: providers.openai_compatible.enabled
+        - key: providers.openai_compatible.model
+          type: text
+          label: 模型
+          visible_if: providers.openai_compatible.enabled
+        - key: providers.openai_compatible.voice
+          type: text
+          label: 音色
+          visible_if: providers.openai_compatible.enabled
+        - key: providers.gpt_sovits.enabled
+          type: switch
+          label: 启用 GPT-SoVITS
+          help: 使用 GPT-SoVITS 自带的 api_v2.py（不是 OpenAI 兼容协议）。
+        - key: providers.gpt_sovits.base_url
+          type: text
+          label: GPT-SoVITS 地址
+          placeholder: http://127.0.0.1:9880
+          visible_if: providers.gpt_sovits.enabled
+        - key: providers.gpt_sovits.ref_audio_path
+          type: text
+          label: 参考音频路径
+          placeholder: 服务器上的 ref.wav
+          width: full
+          visible_if: providers.gpt_sovits.enabled
+          help: 填 GPT-SoVITS 服务器机器上的路径（不是本机路径）。可在面板里点选。
+        - key: providers.gpt_sovits.prompt_text
+          type: textarea
+          label: 参考音频台词
+          rows: 2
+          width: full
+          visible_if: providers.gpt_sovits.enabled
+          help: 参考音频里说的那句话，越准确音色越稳。
+        - key: providers.gpt_sovits.text_lang
+          type: select
+          label: 合成语言
+          options:
+            auto: 自动
+            zh: 中文
+            en: 英语
+            ja: 日语
+            ko: 韩语
+            yue: 粤语
+          visible_if: providers.gpt_sovits.enabled
+        - key: providers.gpt_sovits.prompt_lang
+          type: select
+          label: 参考音频语言
+          options:
+            zh: 中文
+            en: 英语
+            ja: 日语
+            ko: 韩语
+            yue: 粤语
+          visible_if: providers.gpt_sovits.enabled
+        - key: providers.gpt_sovits.text_split_method
+          type: select
+          label: 分句方式
+          options:
+            cut0: cut0（不切）
+            cut1: cut1
+            cut2: cut2
+            cut3: cut3
+            cut4: cut4
+            cut5: cut5（按标点，推荐）
+          visible_if: providers.gpt_sovits.enabled
+        - key: providers.gpt_sovits.streaming_mode
+          type: select
+          label: 流式模式
+          options:
+            0: 关闭（质量最好）
+            1: 1 · 质量优先
+            2: 2 · 均衡
+            3: 3 · 最快
+          visible_if: providers.gpt_sovits.enabled
+        - key: providers.gpt_sovits.speed_factor
+          type: number
+          label: 语速
+          min: 0.5
+          max: 2.0
+          step: 0.05
+          visible_if: providers.gpt_sovits.enabled
+        - key: providers.gpt_sovits.top_k
+          type: number
+          label: top_k
+          min: 1
+          max: 100
+          visible_if: providers.gpt_sovits.enabled
+        - key: providers.gpt_sovits.top_p
+          type: number
+          label: top_p
+          min: 0
+          max: 1
+          step: 0.05
+          visible_if: providers.gpt_sovits.enabled
+        - key: providers.gpt_sovits.temperature
+          type: number
+          label: 温度
+          min: 0
+          max: 2
+          step: 0.05
+          visible_if: providers.gpt_sovits.enabled
+        - key: providers.gpt_sovits.timeout
+          type: number
+          label: 超时
+          unit: 秒
+          min: 10
+          max: 600
+          step: 10
+          visible_if: providers.gpt_sovits.enabled
+        - key: providers.local.enabled
+          type: switch
+          label: 启用本地服务
+        - key: providers.local.base_url
+          type: text
+          label: 本地 Base URL
+          placeholder: http://127.0.0.1:8000/v1
+          visible_if: providers.local.enabled
+        - key: providers.local.command
+          type: code
+          label: 本地命令（可选）
+          width: full
+          rows: 2
+          placeholder: piper --model ja.onnx --output_file {output}
+          help: 支持占位符 {input}（文本临时文件）、{output}（输出路径）、{language}；文本同时经 stdin 传入。
+          visible_if: providers.local.enabled
+    - id: audio
+      title: 音频与投递
+      icon: 🎚️
+      fields:
+        - key: audio.qq_format
+          type: radio
+          label: QQ 语音格式
+          options:
+            silk: SILK（推荐）
+            mp3: MP3
+          help: SILK 需要 pilk；MP3 交给协议端转码。
+        - key: audio.split_chars
+          type: number
+          label: 每段字数
+          unit: 字
+          min: 40
+          max: 600
+          step: 10
+          help: 长文本按句子切成多条语音。
+        - key: audio.max_voices
+          type: number
+          label: 最多条数
+          min: 1
+          max: 10
+          help: 超出部分会并进最后一条，不会丢掉内容。
+        - key: audio.pipeline
+          type: switch
+          label: 边合成边发送
+          help: 打开后合成下一段的同时就在发上一段，多段回复整体更快；关闭则逐段「合成完再发」。
+        - key: audio.sample_rate
+          type: number
+          label: 采样率
+          unit: Hz
+          min: 8000
+          max: 48000
+          step: 1000
+          help: SILK 编码常用 24000。
+        - key: audio.convert_mp3
+          type: switch
+          label: 生成 MP3 副本
+          help: WebUI / CLI 播放用。
+        - key: audio.cache.enabled
+          type: switch
+          label: 缓存相同文本
+        - key: audio.cache.max_items
+          type: number
+          label: 缓存文件上限
+          min: 0
+          max: 5000
+          step: 10
+          visible_if: audio.cache.enabled
+        - key: delivery.qq
+          type: switch
+          label: QQ 会话发语音条
+        - key: delivery.webui_link
+          type: switch
+          label: 其他前端返回链接
+        - key: delivery.link_template
+          type: text
+          label: 链接模板
+          width: full
+          placeholder: 🎧 语音：{url}
+        - key: trigger.platforms
+          type: tags
+          label: 自动朗读的平台
+          help: 目前支持 qq。
+          visible_if: trigger.auto
+    - id: web
+      title: WebUI 朗读按钮
+      icon: 💬
+      description: 在助手气泡下方放一个小喇叭，点一下就能听这条回复；不增加聊天里的任何消息。
+      fields:
+        - key: web.button
+          type: switch
+          label: 显示朗读按钮
+          help: 关闭后气泡下不再出现喇叭（工具 / 命令仍可正常使用）。
+        - key: web.mode
+          type: radio
+          label: 朗读方式
+          width: full
+          options:
+            follow: 跟随「朗读内容」
+            direct: 原文直读（源语言）
+            llm: 模型改写后朗读
+          help: 原文直读不额外调用模型，按回复本身的语言朗读；模型改写会先翻成下面的语言。
+        - key: web.language
+          type: select
+          label: 朗读语言
+          options:
+            ja: 日语
+            zh: 中文
+            en: 英语
+            ko: 韩语
+            yue: 粤语
+          help: 只在模型改写时生效；跟随「朗读内容」的选项见上一页。
+          visible_if: web.mode == "llm"
+        - key: web.stream
+          type: switch
+          label: 流式合成（边合成边播放）
+          help: 打开后第一段合成完就开始播放，后面的段落边合成边接上；关闭则全部合成完再播放。
+        - key: web.max_chars
+          type: number
+          label: 显示按钮的长度上限
+          unit: 字
+          min: 0
+          max: 10000
+          step: 100
+          help: 超过这个长度的回复不显示喇叭（避免又长又贵的朗读），0 表示不限制。
+    - id: media
+      title: 语音文件服务
+      icon: 🎧
+      description: WebUI 朗读按钮的播放服务器。朗读音频单独存放并按时间自动清理，不会再出现在文件分享列表里。
+      fields:
+        - key: _media_help
+          type: static
+          width: full
+          text: "播放地址形如 http://<host>:6703/v/<文件名>（端口由 media.port 决定）。\n只在本机打开 WebUI 时可以留空 public_base_url；从手机 / 局域网访问\n必须填本机可达地址，否则 <audio> 请求会连不上或 404。\n"
+        - key: media.enabled
+          type: switch
+          label: 启用播放服务器
+          help: 关闭后朗读链接退回 file_share（会出现在共享文件列表里）或内联音频。
+        - key: media.host
+          type: text
+          label: 监听地址
+          placeholder: 0.0.0.0
+          visible_if: media.enabled
+          help: 只给本机用就填 127.0.0.1；手机也要能听就保持 0.0.0.0。
+        - key: media.port
+          type: number
+          label: 端口
+          min: 1024
+          max: 65535
+          visible_if: media.enabled
+          help: 默认 6703（与语言合成管理面板 6702 同段，避开 8090–8095 的插件端口）。修改后重载插件生效。
+        - key: media.public_base_url
+          type: text
+          label: 对外可达地址
+          placeholder: http://192.168.1.10:6703
+          visible_if: media.enabled
+          help: 例如 http://192.168.1.100:6703；留空则用 http://127.0.0.1:6703。
+        - key: media.token
+          type: text
+          label: 访问令牌（可选）
+          visible_if: media.enabled
+          help: 设置后播放链接自动带上 ?token=...
+        - key: media.keep_seconds
+          type: number
+          label: 音频保留时长
+          unit: 秒
+          min: 0
+          max: 2592000
+          visible_if: media.enabled
+          help: 超过这个时间的朗读音频自动删除，0 表示不按时长清理。
+        - key: media.keep_count
+          type: number
+          label: 最多保留数量
+          unit: 个
+          min: 0
+          max: 20000
+          visible_if: media.enabled
+          help: 超出后按时间从旧到新删除，0 表示只靠时长清理。
+        - key: media.fallback_file_share
+          type: switch
+          label: 启动失败时退回 file_share
+          visible_if: media.enabled
+          help: 关闭后播放服务器不可用时就只返回内联音频，绝不再写文件到 file_share。
+    - id: panel
+      title: 管理面板
+      icon: 🖥️
+      description: 像 QQ 面板一样独立运行的小型控制台：服务商配置、GPT-SoVITS 模型/参考音频切换、试听，都在里面完成。
+      fields:
+        - key: _panel_url
+          type: static
+          width: full
+          text: "默认地址：http://127.0.0.1:6702\n（端口由下面的 panel.port 或命令行 --tts-panel-port 决定；只监听本机时无需令牌。）\n"
+        - key: panel.enabled
+          type: switch
+          label: 启动管理面板
+          help: 关闭后不再占用端口；命令行参数 --no-tts-panel 可只对本次运行生效。
+        - key: panel.host
+          type: text
+          label: 监听地址
+          placeholder: 127.0.0.1
+          visible_if: panel.enabled
+          help: 只给本机用就保持 127.0.0.1；要让局域网访问再改成 0.0.0.0。
+        - key: panel.port
+          type: number
+          label: 端口
+          min: 1024
+          max: 65535
+          visible_if: panel.enabled
+          help: 默认 6702。修改后重载插件即可换端口（会先停掉旧面板）。
+    - id: help
+      title: 说明
+      icon: 📖
+      collapsed: true
+      fields:
+        - key: _help_chain
+          type: static
+          width: full
+          text: "DeepSeek 原生 TTS：POST {base_url}/v1/tools/tts，语种由文本自动识别（支持日语），音色 stella / tide。\nStepFun：POST {base_url}/audio/speech，音色来自 /audio/system_voices 或账号里克隆的音色；\n克隆走 POST /files → POST /audio/voices，试听走 POST /audio/voices/preview。\nGPT-SoVITS：自带 api_v2.py 的 POST /tts，每次请求带参考音频；模型与参考音频可在管理面板切换。\nOpenAI：POST /v1/audio/speech，兼容 gpt-4o-mini-tts / tts-1。\nOpenAI 兼容：任何实现 /v1/audio/speech 的服务（SiliconFlow、自建网关等）。\n本地：OpenAI 兼容的本地服务，或填写命令模板调用 piper 等。\n失败会记录 WARNING 并自动尝试下一个服务商，不会影响正常聊天。\n"
+        - key: _help_files
+          type: static
+          width: full
+          text: "数据目录：data/plugin_data/tts/（cache 缓存、tmp 临时文件、out 播放副本、\nweb_audio 浏览器播放用的音频、panel_audio 试听）。\nweb_audio 由「语音文件服务」提供，与 file_share 完全分开，不进共享文件列表。\nQQ 语音长度上限约 60 秒，过长的朗读稿会被切成多条。\n自动朗读默认关闭：它会为每条回复增加一次「改写 + 合成」的调用费用。\n"

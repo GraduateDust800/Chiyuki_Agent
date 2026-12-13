@@ -1,0 +1,218 @@
+title: 文件分享
+description: WebUI 文件 / 图片链接 · QQ 会话直发
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 启用插件
+  server:
+    type: object
+    fields:
+      host:
+        type: string
+        default: 0.0.0.0
+        description: 监听地址
+      port:
+        type: integer
+        default: 8090
+        description: 监听端口
+      public_base_url:
+        type: string
+        default: ''
+        description: 浏览器从别的机器访问时必须填本机可达地址。
+      token:
+        type: string
+        default: ''
+        description: 设置后下载链接会自动带上 ?token=...
+  max_bytes:
+    type: integer
+    default: 0
+    description: 0 表示不限制。
+  proxy_urls:
+    type: boolean
+    default: true
+    description: 关闭后直接返回原 URL，可能受防盗链或链接失效影响。
+  download_timeout:
+    type: integer
+    default: 30
+    description: 下载超时
+  image_extensions:
+    type: array
+    default:
+      - .jpg
+      - .jpeg
+      - .png
+      - .gif
+      - .webp
+      - .bmp
+      - .svg
+      - .ico
+      - .avif
+      - .heic
+      - .tif
+      - .tiff
+      - .apng
+    items:
+      type: string
+    description: 命中这些扩展名时按图片预览展示，否则显示为文件卡片。
+  html:
+    type: object
+    fields:
+      qq_delivery:
+        type: string
+        default: both
+        description: 截图失败时会自动回退为发送 HTML 文件。
+      screenshot_width:
+        type: integer
+        default: 1280
+        description: 默认 1280；想要窄屏排版可以调小。
+      screenshot_max_height:
+        type: integer
+        default: 20000
+        description: 超高页面会被截断，避免图片过长。
+      screenshot_wait_ms:
+        type: integer
+        default: 500
+        description: 给页面里的 JS / 动画留出渲染时间。
+      screenshot_timeout:
+        type: integer
+        default: 30
+        description: 截图超时
+      screenshot_scale:
+        type: integer
+        default: 1
+        description: 2 更清晰但文件更大。
+      auto_send:
+        type: boolean
+        default: true
+        description: 命令输出里出现刚写好的 .html 路径时，自动按上面的方式发送（不必再调用 send_file）。
+      auto_max_age:
+        type: integer
+        default: 300
+        description: 只认这么多秒内修改过的文件，避免把旧页面也发出去。
+    description: ============================================================================= QQ 会话里的 HTML 产物（例如 html-artifacts 技能生成的报告页面） ============================================================================= QQ 客户端打不开 HTML，所以默认先用无头 Chromium 整页截图发图，再把源文件 一并附上。WebUI 与 CLI 不受这里影响（WebUI 有内联预览卡片，CLI 由脚本 自己打开浏览器）。
+config_ui:
+  title: 文件分享
+  subtitle: WebUI 文件 / 图片链接 · QQ 会话直发
+  icon: 📎
+  layout: sections
+  columns: 2
+  theme:
+    accent: '#14b8a6'
+    radius: 12px
+  sections:
+    - id: general
+      title: 基础
+      icon: ⚙️
+      fields:
+        - key: enabled
+          type: switch
+          label: 启用插件
+        - key: max_bytes
+          type: number
+          label: 单文件体积上限
+          unit: 字节
+          min: 0
+          step: 1048576
+          help: 0 表示不限制。
+    - id: server
+      title: 文件服务
+      icon: 🌐
+      description: WebUI 通过这个 HTTP 服务下载文件；QQ 会话会直接调用适配器发送
+      fields:
+        - key: server.host
+          type: text
+          label: 监听地址
+          monospace: true
+        - key: server.port
+          type: number
+          label: 监听端口
+          min: 1
+          max: 65535
+        - key: server.public_base_url
+          type: text
+          label: 对外基址
+          width: full
+          monospace: true
+          placeholder: http://192.168.1.10:8090
+          help: 浏览器从别的机器访问时必须填本机可达地址。
+        - key: server.token
+          type: password
+          label: 访问令牌
+          width: full
+          help: 设置后下载链接会自动带上 ?token=...
+    - id: behavior
+      title: 链接行为
+      icon: 🔗
+      fields:
+        - key: proxy_urls
+          type: switch
+          label: 下载线上 URL 后再托管
+          help: 关闭后直接返回原 URL，可能受防盗链或链接失效影响。
+        - key: download_timeout
+          type: number
+          label: 下载超时
+          unit: 秒
+          min: 1
+        - key: image_extensions
+          type: tags
+          label: 图片扩展名
+          width: full
+          placeholder: 回车添加，例如 .webp
+          help: 命中这些扩展名时按图片预览展示，否则显示为文件卡片。
+    - id: html
+      title: HTML 投递（QQ）
+      icon: 🖼️
+      description: QQ 打不开网页文件，这里决定发送 .html 产物时怎么投递；WebUI 与 CLI 不受影响
+      fields:
+        - key: html.qq_delivery
+          type: select
+          label: QQ 投递方式
+          width: full
+          options:
+            - value: both
+              label: 截图 + 源文件（推荐）
+            - value: screenshot
+              label: 只发整页截图
+            - value: file
+              label: 只发 .html 文件
+          help: 截图失败时会自动回退为发送 HTML 文件。
+        - key: html.auto_send
+          type: switch
+          label: 自动投递 shell 里的 HTML
+          help: 命令输出里出现刚写好的 .html 路径时，自动按上面的方式发送（不必再调用 send_file）。
+        - key: html.auto_max_age
+          type: number
+          label: 自动投递时效
+          unit: 秒
+          min: 0
+          help: 只认这么多秒内修改过的文件，避免把旧页面也发出去。
+        - key: html.screenshot_width
+          type: number
+          label: 截图视口宽度
+          unit: px
+          min: 320
+          help: 默认 1280；想要窄屏排版可以调小。
+        - key: html.screenshot_scale
+          type: number
+          label: 像素缩放
+          min: 1
+          max: 3
+          help: 2 更清晰但文件更大。
+        - key: html.screenshot_max_height
+          type: number
+          label: 最大高度
+          unit: px
+          min: 480
+          help: 超高页面会被截断，避免图片过长。
+        - key: html.screenshot_wait_ms
+          type: number
+          label: 加载后等待
+          unit: ms
+          min: 0
+          help: 给页面里的 JS / 动画留出渲染时间。
+        - key: html.screenshot_timeout
+          type: number
+          label: 截图超时
+          unit: 秒
+          min: 1

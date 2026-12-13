@@ -25,6 +25,8 @@
 - **插件系统**：八种扩展点（工具、斜杠命令、事件钩子、上下文注入、系统提示注入、CLI 参数、定时回调、执行模式），支持运行时启用 / 禁用 / 重载，不必重启进程。
 - **多前端、多工作区**：CLI 与多个 WebUI 会话可并发运行在不同目录（`ContextVar` 隔离）；QQ 默认给每个群、每个私聊一个独立工作区（参考 AstrBot）。
 - **可视化管理面板**：仪表盘、会话、工作区、插件、模型、人格、配置档案、记忆、账号，以及系统控制（一键重启 / 停止 / 查看日志）。
+- **严格的核心配置编辑器**：`config.json` 的字段、类型、范围和枚举写在 `src/core_config_schema.py` 里，WebUI 按它生成分组表单，保存前后端会再次校验；敏感字段不回传，未识别的键原样保留。
+- **在线更新**：管理面板「关于」页自动比对 GitHub release / tag / 最新提交，用 Markdown 显示更新日志；确认后自动 `git pull`、同步依赖并重建 WebUI，完成后自动重启。
 - **配置档案**：任意会话都能单独指定人格、插件集、函数工具集、主回复模型与 QQ 回复决策（Planner），下一轮对话自动生效。
 - **执行模式**：内置 Build（完整权限）与 Plan（只读规划），插件也能注册自己的模式；本仓库的 `daily_mode` 提供纯角色扮演的「日常」模式。
 - **人格级记忆隔离**：每个人格拥有独立的 SQLite / 向量 / 永久记忆目录，再按「平台 + 工作区」分 scope，不同前端、不同目录之间互不召回。
@@ -50,6 +52,8 @@
 │   modes      执行模式（Build / Plan / 插件自定义）            │
 │   workspace  工作区上下文（ContextVar 隔离）                  │
 │   i18n       国际化                                            │
+│   updater    在线更新检查 / 一键自更新                         │
+│   core_config_schema  核心配置的严格代码级 schema              │
 ├──────────────────────────────────────────────────────────────┤
 │  plugins/ 功能插件（每个都是独立可插拔单元）                  │
 └──────────────────────────────────────────────────────────────┘
@@ -206,7 +210,7 @@ uv run python main.py --web --no-web-auth               # 关闭登录（仅建�
 | `mcp_bridge` / `sub_agents` | MCP 桥接 / 子智能体面板 |
 | `thinking_gate` / `context_compactor` | 按需深度思考 / 上下文压缩 |
 
-插件默认全部自动加载，可用 `plugins/config/disabled_plugins.json` 禁用。每个插件的配置在 `plugins/config/<插件>/config.yaml`：首次启动会按 schema 生成一份带注释的默认值，已存在的文件不会被覆盖。
+插件默认全部自动加载，可用 `plugins/config/disabled_plugins.json` 禁用。每个带配置项的插件都在包目录里附带 `config.schema.yaml`，配置在 `plugins/config/<插件>/config.yaml`：首次启动会按 schema 生成一份带注释的默认值，已存在的文件不会被覆盖。
 
 各插件的能力、命令与配置项见 **[docs/plugins.md](docs/plugins.md)**。
 

@@ -1,0 +1,244 @@
+title: 冷暴力
+description: 让 AI 在某些情况下对某人已读不回（依赖 QQ 适配器）
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 关闭后钩子直接放行，不拦截任何回复。
+  default_duration_minutes:
+    type: integer
+    default: 30
+    description: 工具或命令没有指定时长时使用。
+  max_duration_minutes:
+    type: integer
+    default: 240
+    description: 单条规则最久持续多久；0 表示不限制。
+  allow_permanent:
+    type: boolean
+    default: true
+    description: 允许 duration_minutes = -1 的规则与预置名单。
+  strictness:
+    type: string
+    default: all
+    description: 沉默范围
+  give_in_after:
+    type: integer
+    default: 20
+    description: 0 表示永不心软；大于 0 时自动解除规则并允许冷淡地回一句。
+  silent:
+    type: object
+    fields:
+      ignore_at:
+        type: boolean
+        default: true
+        description: 关闭后，被 @ 时仍会回复。
+      ignore_private:
+        type: boolean
+        default: true
+        description: silent：私聊也不回
+  cold:
+    type: object
+    fields:
+      reply_at:
+        type: boolean
+        default: true
+        description: cold：被 @ 时回一句
+      reply_private:
+        type: boolean
+        default: true
+        description: cold：私聊也回一句
+      direction:
+        type: string
+        default: 你现在对他很冷淡：只回一两个字或一句极短的话，不解释、不展开、 不主动接话，也不要道歉。
+        description: 注入给主模型的回复建议，用来把回复压成一两句冷淡的话。
+  hints:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 启用提示注入
+      silent:
+        type: string
+        default: 【冷处理中】你正在无视「{name}」({user_id})：对方已经有 {count} 条消息 没有得到你的回应。继续不要回应、也不要主动提到对方。
+        description: 占位符：{name} {user_id} {count} {last} {minutes}
+      cold:
+        type: string
+        default: 【冷淡对待】你对「{name}」({user_id}) 现在没什么耐心，不会像平时那样 热络地接他的话。
+        description: 冷淡对待
+      released:
+        type: string
+        default: 【冷处理结束】你之前一直没理「{name}」({user_id})；现在可以（也可以继续 不）用一句很冷淡的话回应对方。
+        description: 冷处理结束
+      last_text:
+        type: string
+        default: （对方最后说的是：「{last}」）
+        description: 留空则不附带对方最后说的话。
+      last_text_chars:
+        type: integer
+        default: 60
+        description: 引用字数上限
+      max_recent_texts:
+        type: integer
+        default: 3
+    description: 注入给主模型的“你正在冷处理谁”提示，避免它在下一次回复里又自然接上对方。 可用占位符：{name} {user_id} {count} {last} {minutes}
+  tools:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 向模型提供 silent_treatment 工具
+    description: 是否把 silent_treatment 工具暴露给模型。
+  prompt:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 只在 QQ 平台注入，WebUI / CLI 不受影响。
+      text:
+        type: string
+        default: （可选手段：如果同一个人反复骚扰、阴阳怪气，让你真的不想接话，可以用 silent_treatment 工具把对方放进冷处理名单，暂时对他已读不回。只在确有 情绪时偶尔用，别拿它对付正常聊天的人。）
+        description: 提醒文案
+    description: 每轮 QQ 对话里附在用户消息前的一句提醒：告诉模型手边有这个工具，但别滥用。 只在 QQ 平台注入；WebUI / CLI 不会看到。
+  static_targets:
+    type: array
+    default: []
+    items:
+      type: string
+    description: 数组，每项 {user_id, chat_key, mode, reason, duration_minutes}。 省略 duration_minutes 表示永久；运行期解除后重启会重新生效。
+config_ui:
+  title: 冷暴力
+  subtitle: 让 AI 在某些情况下对某人已读不回（依赖 QQ 适配器）
+  icon: 🧊
+  layout: tabs
+  columns: 2
+  theme:
+    accent: '#7cc4ff'
+    radius: 12px
+  sections:
+    - id: basic
+      title: 基本
+      icon: ⚙️
+      fields:
+        - key: enabled
+          type: switch
+          label: 启用插件
+          width: full
+          help: 关闭后钩子直接放行，不拦截任何回复。
+        - key: default_duration_minutes
+          type: number
+          label: 默认时长
+          unit: 分钟
+          min: 0
+          help: 工具或命令没有指定时长时使用。
+        - key: max_duration_minutes
+          type: number
+          label: 时长上限
+          unit: 分钟
+          min: 0
+          help: 单条规则最久持续多久；0 表示不限制。
+        - key: allow_permanent
+          type: switch
+          label: 允许永久冷处理
+          help: 允许 duration_minutes = -1 的规则与预置名单。
+        - key: strictness
+          type: radio
+          label: 沉默范围
+          width: full
+          options:
+            - value: all
+              label: 整批都来自被冷处理的人才沉默
+            - value: any
+              label: 只要有一个人被冷处理就沉默
+        - key: give_in_after
+          type: number
+          label: 无视多少条后心软
+          unit: 条
+          min: 0
+          help: 0 表示永不心软；大于 0 时自动解除规则并允许冷淡地回一句。
+    - id: behavior
+      title: 强度与行为
+      icon: 🎚️
+      fields:
+        - key: silent.ignore_at
+          type: switch
+          label: silent：@ 也不回
+          help: 关闭后，被 @ 时仍会回复。
+        - key: silent.ignore_private
+          type: switch
+          label: silent：私聊也不回
+        - key: cold.reply_at
+          type: switch
+          label: cold：被 @ 时回一句
+        - key: cold.reply_private
+          type: switch
+          label: cold：私聊也回一句
+        - key: cold.direction
+          type: textarea
+          label: cold 回复方向
+          width: full
+          rows: 3
+          help: 注入给主模型的回复建议，用来把回复压成一两句冷淡的话。
+    - id: hints
+      title: 注入提示
+      icon: 💬
+      fields:
+        - key: hints.enabled
+          type: switch
+          label: 启用提示注入
+          width: full
+        - key: hints.silent
+          type: textarea
+          label: 冷处理中
+          width: full
+          rows: 4
+          help: 占位符：{name} {user_id} {count} {last} {minutes}
+        - key: hints.cold
+          type: textarea
+          label: 冷淡对待
+          width: full
+          rows: 3
+        - key: hints.released
+          type: textarea
+          label: 冷处理结束
+          width: full
+          rows: 3
+        - key: hints.last_text
+          type: text
+          label: 附带的最后一句
+          width: full
+          help: 留空则不附带对方最后说的话。
+        - key: hints.last_text_chars
+          type: number
+          label: 引用字数上限
+          min: 0
+          unit: 字
+    - id: advanced
+      title: 工具与预置
+      icon: 🧰
+      fields:
+        - key: tools.enabled
+          type: switch
+          label: 向模型提供 silent_treatment 工具
+          width: full
+        - key: prompt.enabled
+          type: switch
+          label: 在 QQ 对话里提醒模型可以冷处理
+          width: full
+          help: 只在 QQ 平台注入，WebUI / CLI 不受影响。
+        - key: prompt.text
+          type: textarea
+          label: 提醒文案
+          width: full
+          rows: 3
+        - key: static_targets
+          type: json
+          label: 预置名单
+          width: full
+          help: 数组，每项 {user_id, chat_key, mode, reason, duration_minutes}。 省略 duration_minutes 表示永久；运行期解除后重启会重新生效。
+        - key: _usage
+          type: static
+          width: full
+          text: "在 QQ 里也可以用命令管理：\n  /cold                     查看名单\n  /cold <QQ号> [silent|cold] [分钟] [原因]\n  /cold stop <QQ号> [global]\n  /cold clear [all]"

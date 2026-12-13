@@ -1,0 +1,108 @@
+title: Context Compactor
+description: '``context_compactor`` — 旧上下文清理与 LLM 压缩。'
+fields:
+  enabled:
+    type: boolean
+    default: true
+  debug:
+    type: boolean
+    default: false
+    description: 打开后会在终端打印压缩次数与失败原因。
+  max_history_chars:
+    type: integer
+    default: 24000
+    description: '---- 触发阈值 -------------------------------------------------------------- 历史消息的估算字符数达到该值即触发压缩（粗略按 1 字符 ≈ 1 token 量级估算）。'
+  max_history_messages:
+    type: integer
+    default: 0
+    description: 历史消息条数达到该值也触发压缩；0 表示不按条数判断。
+  min_messages:
+    type: integer
+    default: 12
+    description: 至少要有这么多条消息才允许压缩，避免过早摘要短对话。
+  keep_recent_messages:
+    type: integer
+    default: 8
+    description: 压缩时保留最近这么多条消息不参与摘要（会自动向前对齐工具消息边界）。
+  max_message_chars:
+    type: integer
+    default: 2000
+    description: '---- 摘要输入控制 ---------------------------------------------------------- 单条消息在交给总结模型时最多截取的字符数。'
+  max_input_chars:
+    type: integer
+    default: 48000
+    description: 单次送入总结模型的输入上限（字符），超出则先分块摘要再合并。
+  chunk_chars:
+    type: integer
+    default: 24000
+    description: 分块摘要时每块的字符预算。
+  cooldown_seconds:
+    type: integer
+    default: 60
+    description: 摘要失败后的冷却时间（秒），避免每轮都重试。
+  summary_role:
+    type: string
+    default: system
+    description: 摘要消息使用的角色： system —— 推荐。语义上属于注入的上下文，且 WebUI 前端不会把它渲染成气泡。 user   —— 兼容性最好，但 WebUI 会显示成一条用户消息。
+  summary:
+    type: object
+    fields:
+      temperature:
+        type: number
+        default: 0.3
+      max_tokens:
+        type: integer
+        default: 2048
+    description: '---- 总结模型参数（使用 config.json 里的 summary_model）--------------------'
+  workspace_digest:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      platforms:
+        type: array
+        default:
+          - web
+          - qq
+          - cli
+        items:
+          type: string
+        description: 生效前端：web = WebUI 会话；qq = QQ 群/私聊；cli = 终端。 QQ 每个群 / 私聊默认有自己的工作区目录（qq_adapter 的 workspace 配置）， 因此各会话的摘要天然互相隔离；只有用 /workspace use 把多个会话指到同一个 目录时，它们才会共享同一份摘要。 注意：开启下面的 isolation.platform 后，每个前端只统计**自己**的会话； CLI 没有会话索引（不会被列为摘要来源），通常什么也不会注入。
+      isolation:
+        type: object
+        fields:
+          platform:
+            type: boolean
+            default: true
+          account:
+            type: boolean
+            default: true
+        description: '---- 隔离（重要）---------------------------------------------------------- 摘要按「平台 + 账号 + 工作区」的作用域缓存与注入： platform: true —— WebUI 只统计 WebUI 会话、QQ 只统计 QQ 会话。 即使两个会话被指到同一个目录，也不会互相继承摘要。 account:  true —— WebUI 只统计同一账号的会话。同一台机器上另一个账号 把工作区指到同一目录，也不会进入你的摘要。 不同工作区（不同目录）始终互相隔离，没有开关可以关掉。 把某项设为 false 即退回旧行为（同目录跨平台/跨账号共享一份摘要）。'
+      max_sessions:
+        type: integer
+        default: 12
+        description: 最多注入多少个会话（按最近更新排序）。
+      max_cached_workspaces:
+        type: integer
+        default: 32
+        description: 缓存文件里最多保留多少个作用域的摘要（超出按生成时间淘汰最旧的）。
+      max_message_chars:
+        type: integer
+        default: 1200
+        description: 单条历史消息送入摘要模型时的最大字符数。
+      max_transcript_chars:
+        type: integer
+        default: 12000
+        description: 单个会话的转录总字符上限。
+      max_summary_chars:
+        type: integer
+        default: 800
+        description: 每个会话摘要的最大字符数。
+      temperature:
+        type: number
+        default: 0.2
+      max_tokens:
+        type: integer
+        default: 512
+    description: '---- 工作区会话摘要注入 ----------------------------------------------------- 在系统提示词里附加「当前工作区里其它会话」的摘要（由 summary_model 生成）， 让代理了解同一项目下别的会话做过什么。 摘要按「工作区」缓存：同一工作区的所有会话共享同一份文本，只有该工作区里 的会话有新增/更新时才会自动重建一次并写入 data/plugin_data/context_compactor/digests.json。 重建在后台线程完成，系统提示注入只读取已有缓存：首次/过期时本轮先用旧文本 （或空），下一轮再拿到新摘要，因此不会因为调用摘要模型而卡住主程序。 工作区归属以 workspaces.json 的 id→路径为准，不会因为会话文件里的旧路径 或「没有拿到工作区」而串到别的工作区。'

@@ -1,0 +1,30 @@
+title: Image Viewer
+description: '``image_viewer`` plugin — show a local image to a model.'
+fields:
+  enabled:
+    type: boolean
+    default: true
+  tools:
+    type: boolean
+    default: true
+    description: 是否注册 view_image 工具
+  max_bytes:
+    type: integer
+    default: 20971520
+    description: 单张图片体积上限（字节），0 表示不限制
+  extensions:
+    type: array
+    default:
+      - .jpg
+      - .jpeg
+      - .png
+      - .gif
+      - .webp
+      - .bmp
+      - .tif
+      - .tiff
+      - .avif
+      - .heic
+    items:
+      type: string
+    description: 允许查看的图片扩展名

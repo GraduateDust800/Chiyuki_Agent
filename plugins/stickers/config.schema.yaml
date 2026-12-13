@@ -1,0 +1,238 @@
+title: 表情包
+description: QQ 表情识别 · 视觉审核 · 收藏与发送
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 关闭后不再识别或发送表情。
+  auto_steal:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 自动识别并收藏
+      max_bytes:
+        type: integer
+        default: 8388608
+        description: 单张体积上限
+      allowed_ext:
+        type: array
+        default:
+          - .gif
+          - .png
+          - .jpg
+          - .jpeg
+          - .webp
+          - .bmp
+          - .apng
+        items:
+          type: string
+        description: 允许的扩展名
+      max_items:
+        type: integer
+        default: 2000
+        description: 被“忘记”的表情仍保留识别记忆，不占收藏名额。
+      review:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 启用审核
+          remember_rejected:
+            type: boolean
+            default: true
+            description: 只保留描述与情绪标签，不收藏、不留图。
+          keep_when_no_vision:
+            type: boolean
+            default: true
+            description: 无视觉模型时直接收藏
+          prompt:
+            type: string
+            default: '这是一张聊天表情包。请审核它是否适合作为机器人收藏的表情包， 并只输出一个 JSON：{"keep": true, "reason": "简短理由"}。 只有同时满足以下条件才 keep=true：符合公序良俗、不含色情暴力等违规内容、 不是聊天记录/网页/视频截图、画面文字不超过 5 个。'
+            description: '需让视觉模型只输出 {"keep": true, "reason": "..."}。'
+        description: 视觉审核：决定是否把新表情据为己有
+      replace:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 允许模型决定替换
+          nickname:
+            type: string
+            default: ''
+            description: 昵称
+          prompt_max:
+            type: integer
+            default: 20
+            description: 候选数量上限
+          prompt:
+            type: string
+            default: '{nickname}的可发送表情包数量已满（{count}/{max}）， 需要决定是否取消收藏一个旧表情来收藏新表情。 新表情描述：{description} 现有表情： {emoji_list} 请只回答：“不取消收藏”或“取消收藏编号X”（X为表情编号）。'
+            description: 替换提示词
+        description: 可发送库满时，让模型决定取消收藏哪个旧表情（或都不取消）
+    description: 自动识别 + 审核收藏入站表情
+  server:
+    type: object
+    fields:
+      host:
+        type: string
+        default: 0.0.0.0
+        description: 监听地址
+      port:
+        type: integer
+        default: 8091
+        description: 监听端口
+      public_base_url:
+        type: string
+        default: ''
+        description: WebUI 或 NapCat 在别的机器 / Docker 里时必须填可达地址。
+      token:
+        type: string
+        default: ''
+        description: 留空表示不校验。
+  vision:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 生成描述与情绪标签
+      prompt:
+        type: string
+        default: '这是一张聊天表情包。请只输出一个 JSON 对象，不要额外文字或 Markdown 代码块， 格式严格为：{"description": "一句简短的中文描述", "emotions": ["情绪词1", "情绪词2", "情绪词3"]}。 emotions 是 2-4 个可用于检索的中文词语（如 开心、生气、无语、嘲讽、可爱、哭）。'
+        description: 视觉提示词
+    description: '用视觉模型给表情生成描述与情绪标签（永久识别记忆；未配置视觉模型时自动跳过） 模型需只输出一个 JSON 对象，例如： {"description": "猫猫大笑", "emotions": ["开心", "搞笑", "猫"]}'
+  tools:
+    type: boolean
+    default: true
+    description: 关闭后模型无法调用 sticker_* 工具，/stickers 命令也不可用。
+config_ui:
+  title: 表情包
+  subtitle: QQ 表情识别 · 视觉审核 · 收藏与发送
+  icon: 😺
+  layout: sections
+  columns: 2
+  theme:
+    accent: '#f59e0b'
+    radius: 12px
+  sections:
+    - id: general
+      title: 基础
+      icon: ⚙️
+      fields:
+        - key: enabled
+          type: switch
+          label: 启用插件
+          help: 关闭后不再识别或发送表情。
+        - key: tools
+          type: switch
+          label: 注册工具与命令
+          help: 关闭后模型无法调用 sticker_* 工具，/stickers 命令也不可用。
+    - id: steal
+      title: 自动收集
+      icon: 🎣
+      description: 只处理 QQ 适配器判定为表情包的入站图片，普通照片不会被收藏。
+      fields:
+        - key: auto_steal.enabled
+          type: switch
+          label: 自动识别并收藏
+        - key: auto_steal.max_items
+          type: number
+          label: 收藏上限
+          min: 1
+          step: 10
+          help: 被“忘记”的表情仍保留识别记忆，不占收藏名额。
+        - key: auto_steal.max_bytes
+          type: number
+          label: 单张体积上限
+          unit: 字节
+          min: 0
+          step: 1048576
+        - key: auto_steal.allowed_ext
+          type: tags
+          label: 允许的扩展名
+          width: full
+          placeholder: 回车添加，例如 .gif
+    - id: review
+      title: 视觉审核
+      icon: 🔍
+      description: 决定新表情能否进入可发送库
+      fields:
+        - key: auto_steal.review.enabled
+          type: switch
+          label: 启用审核
+        - key: auto_steal.review.remember_rejected
+          type: switch
+          label: 记住未通过的表情
+          help: 只保留描述与情绪标签，不收藏、不留图。
+        - key: auto_steal.review.keep_when_no_vision
+          type: switch
+          label: 无视觉模型时直接收藏
+        - key: auto_steal.review.prompt
+          type: textarea
+          label: 审核提示词
+          width: full
+          rows: 5
+          help: '需让视觉模型只输出 {"keep": true, "reason": "..."}。'
+    - id: replace
+      title: 满库替换
+      icon: 🔄
+      fields:
+        - key: auto_steal.replace.enabled
+          type: switch
+          label: 允许模型决定替换
+        - key: auto_steal.replace.prompt_max
+          type: number
+          label: 候选数量上限
+          min: 1
+          max: 100
+        - key: auto_steal.replace.nickname
+          type: text
+          label: 昵称
+          placeholder: 留空使用主模型角色名
+        - key: auto_steal.replace.prompt
+          type: textarea
+          label: 替换提示词
+          width: full
+          rows: 6
+    - id: vision
+      title: 表情理解
+      icon: 👁️
+      fields:
+        - key: vision.enabled
+          type: switch
+          label: 生成描述与情绪标签
+        - key: vision.prompt
+          type: textarea
+          label: 视觉提示词
+          width: full
+          rows: 5
+    - id: server
+      title: 图片服务
+      icon: 🌐
+      description: 发送表情给 QQ 时，OneBot 实现端必须能访问这个地址
+      fields:
+        - key: server.host
+          type: text
+          label: 监听地址
+          monospace: true
+        - key: server.port
+          type: number
+          label: 监听端口
+          min: 1
+          max: 65535
+        - key: server.public_base_url
+          type: text
+          label: 对外基址
+          width: full
+          monospace: true
+          placeholder: http://192.168.1.10:8091
+          help: WebUI 或 NapCat 在别的机器 / Docker 里时必须填可达地址。
+        - key: server.token
+          type: password
+          label: 访问令牌
+          width: full
+          help: 留空表示不校验。

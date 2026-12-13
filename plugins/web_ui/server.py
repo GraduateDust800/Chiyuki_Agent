@@ -2555,6 +2555,109 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
             },
         }
 
+    # ------------------------------------------------------- update checking
+    #
+    # The About page asks GitHub for a newer release/tag/commit, renders the
+    # changelog as Markdown, and (after the operator confirms) runs
+    # ``scripts/self_update.sh`` in a background thread. Restarting stays a
+    # separate, explicit step so the update log can be read first.
+
+    from src import updater as update_api
+
+    @app.get("/api/admin/update/check")
+    async def admin_update_check(force: bool = False):
+        return await asyncio.to_thread(update_api.check_update, bool(force))
+
+    @app.get("/api/admin/update/status")
+    async def admin_update_status():
+        return {"success": True, **update_api.update_status()}
+
+    @app.post("/api/admin/update/apply")
+    async def admin_update_apply(request: Request):
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        result = update_api.start_update(str((body or {}).get("from_version") or ""))
+        if not result.get("ok"):
+            return {"success": False, "error": result.get("error")}
+        return {"success": True, **update_api.update_status()}
+
+    # ------------------------------------------------------- core config editor
+    #
+    # ``config.json`` is edited through a code-defined schema (not the YAML
+    # ``config_ui`` used by plugins). The server validates the posted object
+    # again; a bad value never reaches the disk.
+
+    from src import core_config_schema as core_schema
+
+    def _core_config_payload(data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        raw = _read_core_config() if data is None else data
+        checked = core_schema.validate(raw)
+        sanitized = core_schema.sanitize(raw)
+        return {
+            "success": True,
+            "path": "config.json",
+            "schema": core_schema.schema_payload(),
+            "data": sanitized["data"],
+            "has_secret": sanitized["has_secret"],
+            "unknown_keys": core_schema.unknown_top_keys(raw),
+            "errors": checked["errors"],
+            "warnings": checked["warnings"],
+        }
+
+    @app.get("/api/admin/core-config")
+    async def admin_core_config_get():
+        return _core_config_payload()
+
+    @app.post("/api/admin/core-config")
+    async def admin_core_config_set(request: Request):
+        try:
+            body = await request.json()
+        except Exception:
+            return {"success": False, "error": _i18n_t("web_ui_4f32bdb685", "无效的请求体")}
+        submitted = (body or {}).get("data")
+        if not isinstance(submitted, dict):
+            return {"success": False, "error": _i18n_t("web_ui_3670a9d821", "无效的字段")}
+
+        old = _read_core_config()
+        merged = core_schema.merge_secrets(submitted, old)
+        checked = core_schema.validate(merged)
+        if not checked["ok"]:
+            return {
+                "success": False,
+                "error": _i18n_t("web_ui_core_invalid", "配置校验未通过，请检查标红的字段"),
+                "errors": checked["errors"],
+                "warnings": checked["warnings"],
+                "data": core_schema.sanitize(merged)["data"],
+                "has_secret": core_schema.sanitize(merged)["has_secret"],
+            }
+
+        try:
+            _write_core_config(merged)
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+
+        # Main-model edits apply without a restart; the rest is read at startup
+        # or on the next plugin reload.
+        main = merged.get("main_model")
+        if isinstance(main, dict):
+            _apply_main_model({key: main.get(key) for key in _MODEL_EDITABLE if key in main})
+            try:
+                from src.model_presets import get_model_manager as _get_model_manager
+                _get_model_manager().refresh()
+            except Exception:
+                pass
+        if "language" in merged:
+            try:
+                from src.i18n import set_language, clear_cache
+                set_language(str(merged.get("language") or ""))
+                clear_cache()
+            except Exception:
+                pass
+        note = _i18n_t("web_ui_core_saved", "核心配置已保存；标有“重启生效”的项会在下次启动时应用")
+        return {"success": True, "note": note, **_core_config_payload(merged)}
+
     @app.get("/api/admin/stats")
     async def admin_stats(range: str = "24h"):
         """仪表盘统计：请求 / Token / 消息趋势与排行。"""

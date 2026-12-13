@@ -1,0 +1,1457 @@
+title: QQ 适配器
+description: OneBot v11 · NapCat / LLOneBot / Lagrange · 连接、触发、决策与回复
+fields:
+  connection:
+    type: object
+    fields:
+      mode:
+        type: string
+        default: forward
+        description: 连接模式
+      implementation:
+        type: string
+        default: llonebot
+        description: auto 会在连接后调用 get_version_info 识别实现端；LLOneBot 会适配 subType / mface 等表情字段。
+      url:
+        type: string
+        default: ws://127.0.0.1:3000
+        description: forward 模式下要连接的 OneBot WebSocket 服务端地址。
+      access_token:
+        type: string
+        default: ''
+        description: 与机器人实现端配置的 token 保持一致；没有就留空。
+      listen_host:
+        type: string
+        default: 0.0.0.0
+        description: 监听地址
+      listen_port:
+        type: integer
+        default: 6700
+        description: 监听端口
+      listen_path:
+        type: string
+        default: /onebot/v11/ws
+        description: 监听路径
+      reconnect_delay:
+        type: integer
+        default: 5
+        description: 重连间隔
+      action_timeout:
+        type: integer
+        default: 20
+        description: API 调用超时
+      heartbeat_interval:
+        type: integer
+        default: 30
+        description: 0 表示关闭心跳。
+  status:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 是否查询 OneBot 状态。false 时只报告 WebSocket 连接层状态。
+      timeout:
+        type: integer
+        default: 3
+        description: 单次查询超时（秒）。
+      cache_seconds:
+        type: integer
+        default: 30
+        description: 查询结果缓存时间（秒）。刷面板 / 连续执行 /status 时复用，避免反复请求。
+    description: 通过 OneBot 接口查询真实运行状态（get_status / get_version_info）。 /status 命令与 QQ 控制面板会显示在线状态、OneBot 实现名称/版本、收发统计等。 查询在后台线程进行并缓存，不会阻塞消息收发；OneBot 实现不支持这些 action 时只缺少对应字段，其余状态照常显示。
+  bot:
+    type: object
+    fields:
+      self_ids:
+        type: array
+        default: []
+        items:
+          type: string
+        description: 机器人 QQ 号
+      nickname:
+        type: string
+        default: 猫宫千雪
+        description: 用于群聊唤醒词判断与上下文展示。
+  access:
+    type: object
+    fields:
+      group_whitelist:
+        type: array
+        default: []
+        items:
+          type: string
+        description: 群白名单
+      group_blacklist:
+        type: array
+        default: []
+        items:
+          type: string
+        description: 群黑名单
+      user_whitelist:
+        type: array
+        default: []
+        items:
+          type: string
+        description: 用户白名单
+      user_blacklist:
+        type: array
+        default: []
+        items:
+          type: string
+        description: 用户黑名单
+      private_enabled:
+        type: boolean
+        default: true
+        description: 接收私聊消息
+      group_enabled:
+        type: boolean
+        default: true
+        description: 接收群消息
+  commands:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 启用 QQ 命令
+      admins:
+        type: array
+        default: []
+        items:
+          type: string
+        description: 管理员 QQ 号
+      prefix:
+        type: string
+        default: '%'
+        description: 命令前缀
+      allow_group:
+        type: boolean
+        default: true
+        description: 允许群聊命令
+      allow_private:
+        type: boolean
+        default: true
+        description: 允许私聊命令
+      allow_public:
+        type: boolean
+        default: true
+        description: 关闭后只有管理员能触发命令；公开命令（/help、/mode）也不再对其他人生效。
+      require_at_in_group:
+        type: boolean
+        default: true
+        description: 开启后没 @ 的命令消息会被直接忽略，不会漏进普通对话。
+      log_decisions:
+        type: boolean
+        default: true
+        description: 命令记录到决策日志
+    description: 通过 QQ 使用命令系统（/help、/plugins、/tools、/memory 等）。 命令按权限分级：commands.admins 中的 QQ 号可执行全部命令；其他人只能执行 标记为公开的命令（/help、/mode）。未知的 /xxx 会当作普通聊天处理，不会被命令 系统吞掉。命令校验独立于上面的 access 名单（即使群/用户不在白名单，管理员 仍可执行命令）。
+  trigger:
+    type: object
+    fields:
+      respond_to_private:
+        type: boolean
+        default: true
+        description: 关闭后私聊消息一律忽略。
+      wake_words:
+        type: array
+        default:
+          - 千雪
+          - chiyuki
+        items:
+          type: string
+        description: 群聊唤醒词
+      require_trigger_in_group:
+        type: boolean
+        default: false
+        description: 关闭时，回复必要性评分达标的普通消息也可能触发。
+      reply_necessity:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 启用回复必要性评分
+          threshold:
+            type: integer
+            default: 80
+            description: 对齐 MaiBot，默认 80。
+          default_frequency:
+            type: number
+            default: 0.6
+            description: 1 表示最积极，会作为评分倍率的一部分。
+      reply_probability:
+        type: integer
+        default: 1
+        description: 决策之后再掷一次骰子：planner（决策模型）与回复必要性评分都受它约束；1 表示不干预。也可用 /probability 修改。
+      probability_exempt_direct:
+        type: boolean
+        default: true
+        description: 默认开启，避免随机忽略直接呼叫；想完全不说话请用 /mute。
+      debounce_seconds:
+        type: number
+        default: 2.8
+        description: 收到消息后先等待这么久收集连续消息，再统一处理。
+      max_pending_messages:
+        type: integer
+        default: 20
+        description: 单次合并上限
+      history_context_size:
+        type: integer
+        default: 20
+        description: 注入历史条数
+  silent:
+    type: object
+    fields:
+      recall_enabled:
+        type: boolean
+        default: true
+        description: 关闭后 /mute 只负责开关，模型不会读到这段时间的聊天内容。
+      recall_role:
+        type: string
+        default: user
+        description: 默认以 system 消息插入，与上下文压缩插件的摘要一致。
+      max_recall_messages:
+        type: integer
+        default: 1000
+        description: 最多缓存消息数
+      max_recall_chars:
+        type: integer
+        default: 0
+        description: 超出后只保留最新部分，并在开头注明省略条数；0 表示不限制。
+    description: 静默模式（/mute）：让机器人在某个聊天里完全不说话，第二次 /mute 恢复。 静默期间消息照常写进面板记录并被缓存，恢复时可以自动召回给模型， 避免它对这段空白一无所知。状态持久化在 data/plugin_data/qq_adapter/silent.json，重启后仍然有效。
+  workspace:
+    type: object
+    fields:
+      mode:
+        type: string
+        default: per_chat
+        description: per_chat —— 每个群 / 私聊一个独立目录（推荐，默认） shared   —— 所有会话共用 shared_root（旧版行为，所有人看到同一份文件）
+      root:
+        type: string
+        default: ''
+        description: per_chat 模式的根目录。留空 = data/plugin_data/qq_adapter/workspaces
+      shared_root:
+        type: string
+        default: ''
+        description: shared 模式使用的目录。留空 = 项目根目录
+      allow_custom:
+        type: boolean
+        default: true
+        description: 允许 /workspace use 指向 root 之外的绝对路径。 设为 false 后只能在 root 内部切换（更安全）。
+      create:
+        type: boolean
+        default: true
+        description: 工作区目录不存在时自动创建
+    description: '============================================================================= 每个 QQ 会话的独立工作区 ============================================================================= 参考 AstrBot：每个会话（群 / 私聊）在自己的目录里运行工具，互不可见。 同时 context_compactor 的「工作区会话摘要」是按工作区路径缓存的，所以 各会话的摘要天然不会互相串味；用 /workspace use <目录> 把多个会话指到 同一个目录时，它们才会共享该工作区的摘要。 默认目录：data/plugin_data/qq_adapter/workspaces/ group_<群号>/     一个群一个目录 private_<QQ号>/   一个私聊一个目录 管理员可在 QQ 里用 /workspace 查看、切换： /workspace               查看当前会话的工作区 /workspace list          列出所有工作区目录 /workspace use <目录名>   切到 root 下的某个目录 /workspace use /abs/path 切到任意目录（allow_custom: false 时禁止） /workspace new <名字>     在 root 下新建目录并切过去 /workspace reset         回到本会话的默认独立目录 切换即时生效（当前会话的 ChatSession.workspace 会更新），重启后保持。'
+  notice:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 启用系统事件注入
+      types:
+        type: object
+        fields:
+          poke:
+            type: boolean
+            default: true
+            description: 戳一戳
+          group_ban:
+            type: boolean
+            default: true
+            description: 群禁言
+          group_recall:
+            type: boolean
+            default: true
+            description: 群撤回
+          friend_recall:
+            type: boolean
+            default: true
+            description: 私聊撤回
+          group_admin:
+            type: boolean
+            default: true
+            description: 管理员变动
+          group_increase:
+            type: boolean
+            default: true
+            description: 成员增加
+          group_decrease:
+            type: boolean
+            default: true
+            description: 成员减少
+          group_card:
+            type: boolean
+            default: true
+            description: 群名片更新
+          group_upload:
+            type: boolean
+            default: true
+            description: 群文件上传
+          friend_add:
+            type: boolean
+            default: true
+            description: 好友添加
+          honor:
+            type: boolean
+            default: true
+            description: 群荣誉变更
+          lucky_king:
+            type: boolean
+            default: true
+            description: 红包运气王
+          offline_file:
+            type: boolean
+            default: true
+            description: 离线文件
+          group_dismiss:
+            type: boolean
+            default: true
+            description: 群解散
+          essence:
+            type: boolean
+            default: true
+            description: 精华消息
+          title:
+            type: boolean
+            default: true
+            description: 群头衔变更
+          profile_like:
+            type: boolean
+            default: true
+            description: 名片点赞
+          group_msg_emoji_like:
+            type: boolean
+            default: true
+            description: 群里有人给消息贴表情时注入系统事件；忙碌群建议关闭。
+        description: 各事件类型开关，设为 false 即忽略该事件： poke            戳一戳 group_ban       群禁言 / 解除禁言 group_recall    群消息撤回 friend_recall   私聊消息撤回 group_admin     群管理员变动 group_increase  群成员增加 group_decrease  群成员减少 group_card      群名片更新 group_upload    群文件上传 friend_add      好友添加 honor           群荣誉变更（龙王等） lucky_king      红包运气王 offline_file    离线文件 group_dismiss   群解散（LLOneBot） essence         精华消息变更（LLOneBot） title           群头衔变更（LLOneBot notify/title） profile_like    名片点赞（LLOneBot notify/profile_like） group_msg_emoji_like  消息表情回应（LLOneBot，默认关闭避免刷屏）
+      trigger_reply:
+        type: object
+        fields:
+          poke:
+            type: boolean
+            default: true
+            description: 戳一戳时主动回复
+        description: 哪些事件要主动触发一次 AI 回复；未列出的事件只注入上下文，不主动发言。
+      track_mute:
+        type: boolean
+        default: true
+        description: 被禁言时暂停在该群发言，并把状态写进模型上下文。
+    description: 系统事件（OneBot notice）注入：戳一戳、禁言、撤回、入退群、管理员变动等。 事件会以「[系统] ...」的形式写入最近聊天记录，模型在后续回复时即可感知。
+  decision:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 启用决策模型
+      api_key:
+        type: string
+        default: ''
+        description: api_key / base_url / model 留空则复用 config.json 的主模型。
+      base_url:
+        type: string
+        default: https://api.siliconflow.cn/v1
+        description: Base URL
+      model:
+        type: string
+        default: deepseek-ai/DeepSeek-V3
+        description: 模型
+      params:
+        type: object
+        fields:
+          temperature:
+            type: number
+            default: 0.3
+          max_tokens:
+            type: integer
+            default: 8192
+        description: 模型参数
+      history_size:
+        type: integer
+        default: 60
+        description: 决策历史条数
+      timeout:
+        type: integer
+        default: 30
+        description: 调用超时
+      allow_at:
+        type: boolean
+        default: true
+        description: 关闭后仍可引用，但所有 @ 目标都会被丢弃（适合觉得群里老是 @ 人太吵）。
+      system_prompt:
+        type: string
+        default: ''
+        description: 留空使用内置提示词（默认不@、不引用）。@ 目标与引用 id 仍会经过代码校验：只能 @ 本轮消息发送者，引用必须来自模型看到的历史。
+      tool_catalog:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+          source:
+            type: string
+            default: plugins
+            description: plugins = 只列插件提供的工具（本项目目前所有工具都来自插件）； all     = 也包含核心内置工具（预留给以后）。
+          only_enabled_plugins:
+            type: boolean
+            default: true
+            description: 只保留「当前配置里启用且在线」的插件所提供的工具。
+          max_tools:
+            type: integer
+            default: 20
+            description: 预算：先按个数，再按总字符数截断；超出的工具只列名字。
+          max_description_chars:
+            type: integer
+            default: 60
+          max_chars:
+            type: integer
+            default: 1000
+          include_parameters:
+            type: boolean
+            default: true
+            description: '是否显示参数名（name(arg1, arg2): 说明）。'
+          priority:
+            type: array
+            default:
+              - web_*
+              - '*search*'
+              - view_image
+              - transcribe_*
+              - kb_*
+              - generate_image
+              - sticker_*
+            items:
+              type: string
+            description: 优先详细说明的工具（按顺序匹配，支持通配符）；其余工具排在后面， 预算不够时只列名字。不填则全部按名字排序。
+          exclude:
+            type: array
+            default: []
+            items:
+              type: string
+            description: 按工具名排除，支持通配符，例如 ["qq_*", "execute_*"]。
+        description: 工具清单注入（只读能力清单） --------------------------------------------------------------------------- 把「当前这个会话真正可用的函数工具」压成一段紧凑清单，追加到决策模型 （planner）的系统提示词末尾。planner 仍然只输出那份 JSON，不会真的调用 工具：清单只是让它知道主模型有哪些能力，从而在 direction 里建议 「先调用 web_search 搜索…再回答」。 清单跟随「当前配置里启用的插件」：插件被面板/配置禁用后工具不再注册， 下一轮决策就会消失；同时叠加会话配置档案与执行模式的白名单、以及远程 插件宿主的在线状态。群聊越活跃、启用的工具越多，planner 的输入 token 越高——觉得不划算就把 enabled 改回 false。
+      wait:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 对话可能还没说完时，先等一小段时间再判断；新消息会立即取消等待。
+          default_seconds:
+            type: integer
+            default: 30
+            description: 默认等待时长
+          min_seconds:
+            type: integer
+            default: 5
+            description: 最短等待
+          max_seconds:
+            type: integer
+            default: 120
+            description: 最长等待
+          max_rounds:
+            type: integer
+            default: 3
+            description: 等待被新消息取消后，下一次 wait 仍计入同一段连续等待。
+          max_total_seconds:
+            type: integer
+            default: 180
+            description: 同一段对话累计等待时长上限，0 = 不限；超出预算的最后一轮会被自动缩短。
+          reset_seconds:
+            type: integer
+            default: 300
+            description: 安静这么久后重置连续等待计数，0 = 只在真正发言/沉默、清空或停止后重置。
+          replan:
+            type: boolean
+            default: true
+            description: 关闭后直接按 wait 判定里的 reply_after_wait 决定，省一次模型调用。
+        description: '等待动作（action: "wait"） --------------------------------------------------------------------------- 对话明显还没说完（一句话被拆成几条、对方像是还要继续发）时，planner 可以不 立刻回复也不直接放弃，而是先等一小段时间： · 等待期间只要来了新消息，等待立即取消，按新消息重新判断（旧消息仍在最近 聊天记录里，不会丢上下文）； · 超时后 planner 会再判断一次：可以 action=reply 主动开口（direction 写清 要说什么），也可以继续 action=wait 再等一轮，或 action=skip 保持沉默； · 连续等待是允许的：等待被新消息取消后，下一次 wait 仍算在同一段连续等待里； · 但同一段对话最多连续等待 max_rounds 轮、累计 max_total_seconds 秒； 超限会按 skip 处理（最后一轮如果预算不够会被自动缩短），避免把对话拖死。 收到真正的发言/沉默、/clear、/stop 或安静 reset_seconds 秒后，计数重置。 觉得多一次决策调用不划算时，可把 replan 设为 false：超时后不再问模型， 直接按 wait 判定里的 reply_after_wait 决定发言或沉默。'
+  reply:
+    type: object
+    fields:
+      split_length:
+        type: integer
+        default: 1200
+        description: 长消息切分长度
+      min_interval:
+        type: number
+        default: 0.8
+        description: 分段发送间隔
+      quote_reply:
+        type: boolean
+        default: true
+        description: 以引用回复方式发送
+      segmentation:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 关闭后整条回复只发一条消息，仅按切分长度做超长兜底。
+          max_segments:
+            type: integer
+            default: 3
+            description: 单次最多分段
+          marker:
+            type: object
+            fields:
+              enabled:
+                type: boolean
+                default: true
+                description: 模型在正文里写 [SPLIT] 时按标志拆成多条消息，标志本身不会被发送；优先级高于智能分段与合并转发。
+              text:
+                type: string
+                default: '[SPLIT]'
+                description: 分段标志文本
+              max_segments:
+                type: integer
+                default: 0
+                description: 0 表示不限制；超出后剩余内容合并到最后一条，防止刷屏。
+              prompt_hint:
+                type: boolean
+                default: true
+                description: 关闭后模型不会主动写这个标志，但写了仍会被识别并从消息里去掉。
+            description: 显式分段标志：模型在回复正文里单独写一行该标志时，就在该处强制断开， 每段发一条消息；标志本身会被消费掉，绝不会出现在聊天里。 优先级最高：带标志的回复不再走智能分段、不折叠成合并转发，也不会被 上面的 max_segments 合并掉。适合需要精确控制断点、或空行规则失效时。
+          smart:
+            type: object
+            fields:
+              enabled:
+                type: boolean
+                default: true
+                description: 交给独立模型判断怎么分段；失败时自动回退到规则分段。
+              api_key:
+                type: string
+                default: ''
+                description: 三项留空则复用主模型；填全则使用独立模型。
+              base_url:
+                type: string
+                default: https://api.deepseek.com/v1
+                description: 智能分段 Base URL
+              model:
+                type: string
+                default: deepseek-flash
+                description: 智能分段模型
+              params:
+                type: object
+                fields:
+                  temperature:
+                    type: number
+                    default: 0.3
+                  max_tokens:
+                    type: integer
+                    default: 8192
+                  thinking:
+                    type: object
+                    fields:
+                      type:
+                        type: string
+                        default: disabled
+                description: 智能分段模型参数
+              timeout:
+                type: integer
+                default: 30
+                description: 智能分段超时
+              system_prompt:
+                type: string
+                default: ''
+                description: 智能分段系统提示词
+              min_length:
+                type: integer
+                default: 0
+                description: 低于该长度跳过智能分段
+            description: 智能分段：交给单独的模型判断「要不要分段」，并直接返回切好的 JSON， 代码解析后按返回结果发送（每段一条消息）。 未启用、模型未配置、调用失败，或返回内容无法通过校验（增删改原文） 时，都会自动回退到上面的规则分段。
+        description: 消息分段：把一条回复按「空行」分成多条消息发送，与具体人设无关。 段落数超过 max_segments 时优先相邻合并，不会在句子中间切断； 逗号、成对括号/引号内部都不会成为切分点，引语「他说：“…”」保持完整。 超长段落才会按句末标点（。！？!? 与英文句点）再兜底切分。
+      inline_directives:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 总开关。
+          allow_mention:
+            type: boolean
+            default: true
+            description: 是否允许 <mention>（关闭后 mention 标签被静默丢弃）。
+          allow_quote:
+            type: boolean
+            default: true
+            description: 是否允许 <quote>（关闭后 quote 标签被静默丢弃）。
+          allow_at_all:
+            type: boolean
+            default: false
+            description: 是否允许 <mention qq="all"/>（@全体成员）。默认关闭，避免刷屏。
+          prompt_hint:
+            type: boolean
+            default: true
+            description: 是否在每轮 qq_context 提示词里告诉主模型这套语法。 关闭后模型不会主动使用，但仍会解析它自己写出的标签 （适合把语法写在人设提示词里的情况）。
+        description: 主模型内联 @ / 引用指令 主模型在回复正文里直接写下面这些标签，适配器会把它变成真正的 @ 段 / 引用，标签本身绝不会出现在聊天里： <mention qq="123456"/>   在当前位置 @ 那个人。可写多个、放在正文任意 位置，因此一条回复能分别艾特不同的人。 <mention>123456</mention>  同上（标签体写法）。 <quote qq="123456"/>     引用那个人最近的一条消息，适合对话太长、 需要明确「我在回谁」的时候。 <quote id="123456789"/>  引用指定消息 id（id 可正可负）。 一旦检测到任意标签，就以主模型的选择为准，直接替换决策模块（planner） 给出的 @ / 引用目标；@ 自己会被丢弃，未知目标（找不到对应消息或成员） 也会被安全忽略。没有标签时行为与以前完全一致。
+      forward:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 长回复折叠为合并转发
+          threshold:
+            type: integer
+            default: 1500
+            description: 0 表示关闭折叠。
+          node_max_length:
+            type: integer
+            default: 800
+            description: 0 表示整个回复塞进一个节点。
+          nickname:
+            type: string
+            default: ''
+            description: 转发节点昵称
+        description: 长回复自动折叠为「合并转发」消息：回复的纯文本字符数超过 threshold 时， 不再拆成多条普通消息（避免刷屏），而是整体打包成一条合并转发。 思路参考 AstrBot 的 forward_threshold：只折叠、不切割；这里额外支持按 node_max_length 把超长回复拆成多个「转发节点」，观感更像一条聊天记录。 仅 QQ（OneBot v11 / NapCat / Lagrange）支持；发送失败会自动回退为普通分段。 命令输出 / 错误提示不折叠：它们必须保证能直接读到（合并转发的正文在服务端， 拉不回来时客户端会显示「加载失败」），所以一律按普通消息发送。
+  quoted_message:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 解析引用与合并转发
+      max_component_depth:
+        type: integer
+        default: 5
+        description: 组件递归深度
+      max_forward_depth:
+        type: integer
+        default: 5
+        description: 转发套娃层数
+      max_forward_fetch:
+        type: integer
+        default: 16
+        description: 单次最多抓取条数
+      max_images:
+        type: integer
+        default: 5
+        description: 最多注入图片数
+      max_files:
+        type: integer
+        default: 5
+        description: 最多注入文件数
+      max_text_chars:
+        type: integer
+        default: 2000
+        description: 正文截断长度
+      max_forward_media:
+        type: integer
+        default: 40
+        description: 合并转发里的图片最多本地缓存多少张，供 QQ 面板显示；0 表示不限制。
+      resolve_images:
+        type: boolean
+        default: true
+        description: 解析图片 URL
+      download_files:
+        type: boolean
+        default: true
+        description: 下载到 data/plugin_data/qq_adapter/files/ 供模型读取。
+      max_file_size:
+        type: integer
+        default: 0
+        description: 0 表示不限制。
+  persona:
+    type: object
+    fields:
+      name_style:
+        type: string
+        default: card
+        description: 上下文称呼方式
+  mentions:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 把 @QQ号 转换成可读名称，方便模型分辨谁被点名。
+      fetch_names:
+        type: boolean
+        default: true
+        description: 关闭后只使用最近发言成员与机器人自身昵称。
+      member_personas:
+        type: object
+        fields: {}
+        description: '格式为 {"123456789": "环环"}；命中时渲染为 @名称/人格ID(QQ号)。'
+      name_style:
+        type: string
+        default: card
+        description: 提及名称取用顺序
+    description: '@ 提及渲染：收到含 @ 的消息时，把 @QQ号 转换成可读文本，模型就能看出 到底 @ 了谁，而不是只拿到一串号码。 · 命中 member_personas 映射时渲染为：@名称/人格ID(QQ号) · 只在查到名称、但没配置人格ID 时渲染为：@名称(QQ号) · 名称与人格ID 都拿不到时，退化为旧的 @QQ号'
+  tools:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 发消息 / 发表情 / 戳一戳 / 撤回 / 查询等。
+  media:
+    type: object
+    fields:
+      mode:
+        type: string
+        default: auto
+        description: auto 在本机用 file://，远程自动转 base64://。
+      max_base64_mb:
+        type: integer
+        default: 0
+        description: 0 表示不限制；超出后会回退到 file:// 路径。
+    description: 出站图片 / 文件如何交给 OneBot 实现端。 注意：本地文件的 file:// 路径只有在「机器人与千雪在同一文件系统」时才有效。 当 connection.url 指向另一台机器（如 ws://192.168.1.100:3001）时，对方会 在自己的磁盘上解析该路径并报 ENOENT，此时需要改用 base64 内联发送。
+  intermediate:
+    type: object
+    fields:
+      show_intermediate_reply:
+        type: boolean
+        default: false
+        description: 发送中间回复
+      show_thinking:
+        type: boolean
+        default: false
+        description: 发送思考摘要
+      thinking_template:
+        type: string
+        default: "💭 思考 {step}\n{content}"
+        description: 可用 {step} 与 {content}。
+      show_tool_calls:
+        type: boolean
+        default: true
+        description: 发送工具调用提示
+      tool_call_template:
+        type: string
+        default: 🛠 工具调用：{name}
+        description: 可用 {name} 与 {arguments}。
+    description: 中间过程消息。 默认关闭：只把最终回复发送到 QQ。下面三个开关彼此独立，按需开启。
+  panel:
+    type: object
+    fields:
+      avatars:
+        type: boolean
+        default: true
+        description: 头像由后端代理 QQ 官方 qlogo 并缓存到本地。
+      avatar_url_template:
+        type: string
+        default: ''
+        description: 可用占位符 {kind}（group/user）、{id}、{size}；留空使用官方 CDN。
+    description: WebUI（QQ 控制台）面板设置。
+  debug:
+    type: object
+    fields:
+      log_events:
+        type: boolean
+        default: false
+        description: 只对 QQ 适配器生效；排查连接、消息解析、planner 时开启。
+config_ui:
+  title: QQ 适配器
+  subtitle: OneBot v11 · NapCat / LLOneBot / Lagrange · 连接、触发、决策与回复
+  icon: 🐧
+  layout: tabs
+  columns: 2
+  theme:
+    accent: '#12b7f5'
+    radius: 12px
+  sections:
+    - id: connection
+      title: 连接
+      icon: 🔌
+      description: 选择千雪主动连接机器人实现端，还是由实现端反向连接千雪
+      fields:
+        - key: _connection_help
+          type: static
+          width: full
+          text: "forward：千雪作为客户端连接 NapCat / LLOneBot / Lagrange 的 WebSocket 服务端。\nreverse：千雪监听端口，由 NapCat / LLOneBot / Lagrange 反向连接过来。\n推荐让机器人实现的「WebSocket 客户端」连接到 ws://<本机>:6700/onebot/v11/ws。"
+        - key: connection.implementation
+          type: select
+          label: OneBot 实现
+          width: full
+          options:
+            - value: auto
+              label: 自动识别
+            - value: llonebot
+              label: LLOneBot
+            - value: napcat
+              label: NapCat
+            - value: generic
+              label: 通用 OneBot v11
+          help: auto 会在连接后调用 get_version_info 识别实现端；LLOneBot 会适配 subType / mface 等表情字段。
+        - key: connection.mode
+          type: radio
+          label: 连接模式
+          width: full
+          options:
+            - value: forward
+              label: 主动连接
+            - value: reverse
+              label: 反向监听
+        - key: connection.url
+          type: text
+          label: WebSocket 地址
+          width: full
+          monospace: true
+          placeholder: ws://localhost:3001
+          visible_if: connection.mode == "forward"
+          help: forward 模式下要连接的 OneBot WebSocket 服务端地址。
+        - key: connection.access_token
+          type: password
+          label: Access Token
+          width: full
+          visible_if: connection.mode == "forward"
+          help: 与机器人实现端配置的 token 保持一致；没有就留空。
+        - key: connection.listen_host
+          type: text
+          label: 监听地址
+          monospace: true
+          visible_if: connection.mode == "reverse"
+        - key: connection.listen_port
+          type: number
+          label: 监听端口
+          min: 1
+          max: 65535
+          visible_if: connection.mode == "reverse"
+        - key: connection.listen_path
+          type: text
+          label: 监听路径
+          width: full
+          monospace: true
+          visible_if: connection.mode == "reverse"
+        - key: connection.reconnect_delay
+          type: number
+          label: 重连间隔
+          unit: 秒
+          min: 1
+        - key: connection.action_timeout
+          type: number
+          label: API 调用超时
+          unit: 秒
+          min: 1
+        - key: connection.heartbeat_interval
+          type: number
+          label: 心跳间隔
+          unit: 秒
+          min: 0
+          help: 0 表示关闭心跳。
+    - id: identity
+      title: 身份与提及
+      icon: 🏷️
+      fields:
+        - key: bot.self_ids
+          type: tags
+          label: 机器人 QQ 号
+          width: full
+          placeholder: 回车添加；留空则从事件中自动识别
+        - key: bot.nickname
+          type: text
+          label: 机器人昵称
+          help: 用于群聊唤醒词判断与上下文展示。
+        - key: persona.name_style
+          type: select
+          label: 上下文称呼方式
+          options:
+            - value: nickname
+              label: 昵称
+            - value: card
+              label: 群名片
+            - value: qq
+              label: QQ 号
+        - key: mentions.enabled
+          type: switch
+          label: '@ 提及渲染'
+          help: 把 @QQ号 转换成可读名称，方便模型分辨谁被点名。
+        - key: mentions.fetch_names
+          type: switch
+          label: 名称缺失时查询群名片
+          help: 关闭后只使用最近发言成员与机器人自身昵称。
+        - key: mentions.name_style
+          type: select
+          label: 提及名称取用顺序
+          options:
+            - value: card
+              label: 群名片优先
+            - value: nickname
+              label: 昵称优先
+        - key: mentions.member_personas
+          type: json
+          label: QQ 号 → 人格 ID 映射
+          width: full
+          help: '格式为 {"123456789": "环环"}；命中时渲染为 @名称/人格ID(QQ号)。'
+    - id: access
+      title: 访问控制
+      icon: 🛡️
+      description: 白名单为空表示不限制；名单项可填 QQ 号或群号
+      fields:
+        - key: _access_help
+          type: static
+          width: full
+          text: "群 / 用户白名单为空时不限制。黑名单优先于白名单。\n命令校验以「QQ 命令 → 管理员」列表为准，独立于这里的访问名单。\n也可以在 QQ 里用 /blacklist、/whitelist 的 group / user 子命令直接增删，\n修改会写回本文件并立即生效。"
+        - key: access.group_enabled
+          type: switch
+          label: 接收群消息
+        - key: access.private_enabled
+          type: switch
+          label: 接收私聊消息
+        - key: access.group_whitelist
+          type: tags
+          label: 群白名单
+          width: full
+          placeholder: 回车添加群号
+        - key: access.group_blacklist
+          type: tags
+          label: 群黑名单
+          width: full
+          placeholder: 回车添加群号
+        - key: access.user_whitelist
+          type: tags
+          label: 用户白名单
+          width: full
+          placeholder: 回车添加 QQ 号
+        - key: access.user_blacklist
+          type: tags
+          label: 用户黑名单
+          width: full
+          placeholder: 回车添加 QQ 号
+    - id: commands
+      title: QQ 命令
+      icon: ⌨️
+      fields:
+        - key: _commands_help
+          type: static
+          width: full
+          text: "命令按权限分级：admins 里的 QQ 号可执行全部命令；其他人只能执行\n公开命令（/help、/mode），执行管理员命令会收到无权限提示。\n未知的 /xxx 仍走正常聊天流程，不会被命令系统吞掉。\n/clear 会同时清除该群/私聊的模型上下文、planner 决策记录，以及面板（6701）里\n对应的聊天记录；会话条目本身保留为空，下次发言即可从头开始。\n/mute 让本聊天完全不出声（再发一次恢复，并召回静默期间的消息）；\n/blacklist、/whitelist 可直接增删访问名单（写回「访问控制」里的列表）；\n/probability 调整触发概率。"
+        - key: commands.enabled
+          type: switch
+          label: 启用 QQ 命令
+        - key: commands.admins
+          type: tags
+          label: 管理员 QQ 号
+          width: full
+          placeholder: 回车添加；留空表示没有管理员（公开命令仍可用）
+        - key: commands.prefix
+          type: text
+          label: 命令前缀
+          placeholder: /
+        - key: commands.allow_group
+          type: switch
+          label: 允许群聊命令
+        - key: commands.allow_private
+          type: switch
+          label: 允许私聊命令
+        - key: commands.allow_public
+          type: switch
+          label: 允许非管理员使用公开命令
+          help: 关闭后只有管理员能触发命令；公开命令（/help、/mode）也不再对其他人生效。
+        - key: commands.require_at_in_group
+          type: switch
+          label: 群聊命令必须 @ 机器人
+          help: 开启后没 @ 的命令消息会被直接忽略，不会漏进普通对话。
+        - key: commands.log_decisions
+          type: switch
+          label: 命令记录到决策日志
+    - id: trigger
+      title: 触发与上下文
+      icon: 🎯
+      fields:
+        - key: trigger.respond_to_private
+          type: switch
+          label: 回复私聊
+          help: 关闭后私聊消息一律忽略。
+        - key: trigger.require_trigger_in_group
+          type: switch
+          label: 群聊必须 @ 或命中唤醒词
+          help: 关闭时，回复必要性评分达标的普通消息也可能触发。
+        - key: trigger.wake_words
+          type: tags
+          label: 群聊唤醒词
+          width: full
+          placeholder: 回车添加，例如 千雪
+        - key: trigger.reply_necessity.enabled
+          type: switch
+          label: 启用回复必要性评分
+        - key: trigger.reply_necessity.threshold
+          type: number
+          label: 触发阈值
+          min: 0
+          max: 100
+          help: 对齐 MaiBot，默认 80。
+        - key: trigger.reply_necessity.default_frequency
+          type: slider
+          label: 回复频率
+          min: 0
+          max: 1
+          step: 0.05
+          help: 1 表示最积极，会作为评分倍率的一部分。
+        - key: trigger.reply_probability
+          type: slider
+          label: 触发概率
+          min: 0
+          max: 1
+          step: 0.01
+          help: 决策之后再掷一次骰子：planner（决策模型）与回复必要性评分都受它约束；1 表示不干预。也可用 /probability 修改。
+        - key: trigger.probability_exempt_direct
+          type: switch
+          label: 直接 @ / 私聊豁免概率
+          help: 默认开启，避免随机忽略直接呼叫；想完全不说话请用 /mute。
+        - key: trigger.debounce_seconds
+          type: number
+          label: 消息合并等待
+          unit: 秒
+          min: 0
+          step: 0.1
+          help: 收到消息后先等待这么久收集连续消息，再统一处理。
+        - key: trigger.max_pending_messages
+          type: number
+          label: 单次合并上限
+          min: 1
+        - key: trigger.history_context_size
+          type: number
+          label: 注入历史条数
+          min: 0
+    - id: silent
+      title: 静默模式
+      icon: 🤫
+      description: 用 /mute 让机器人在某个聊天里完全不说话，恢复时可自动召回错过的消息
+      fields:
+        - key: _silent_help
+          type: static
+          width: full
+          text: "在 QQ 群里发送 /mute 进入静默（不再回复任何消息，包括 @ 和私聊），\n再发一次恢复。静默期间消息仍会被记录并缓存，恢复时按下面设置召回。\n与「冷处理」(/cold) 不同：静默作用于整个聊天，不是针对某个人。"
+        - key: silent.recall_enabled
+          type: switch
+          label: 恢复时自动召回静默期间的消息
+          help: 关闭后 /mute 只负责开关，模型不会读到这段时间的聊天内容。
+        - key: silent.recall_role
+          type: select
+          label: 召回内容的角色
+          visible_if: silent.recall_enabled
+          options:
+            - value: system
+              label: system（系统提示）
+            - value: user
+              label: user（用户消息）
+          help: 默认以 system 消息插入，与上下文压缩插件的摘要一致。
+        - key: silent.max_recall_messages
+          type: number
+          label: 最多缓存消息数
+          min: 1
+          visible_if: silent.recall_enabled
+        - key: silent.max_recall_chars
+          type: number
+          label: 召回字符上限
+          unit: 字符
+          min: 0
+          visible_if: silent.recall_enabled
+          help: 超出后只保留最新部分，并在开头注明省略条数；0 表示不限制。
+    - id: notice
+      title: 系统事件
+      icon: 📢
+      description: OneBot notice 会以「[系统] ...」写入最近聊天记录
+      fields:
+        - key: notice.enabled
+          type: switch
+          label: 启用系统事件注入
+        - key: notice.track_mute
+          type: switch
+          label: 跟踪机器人禁言状态
+          help: 被禁言时暂停在该群发言，并把状态写进模型上下文。
+        - key: notice.trigger_reply.poke
+          type: switch
+          label: 戳一戳时主动回复
+        - key: notice.types.poke
+          type: switch
+          label: 戳一戳
+          width: third
+        - key: notice.types.group_ban
+          type: switch
+          label: 群禁言
+          width: third
+        - key: notice.types.group_recall
+          type: switch
+          label: 群撤回
+          width: third
+        - key: notice.types.friend_recall
+          type: switch
+          label: 私聊撤回
+          width: third
+        - key: notice.types.group_admin
+          type: switch
+          label: 管理员变动
+          width: third
+        - key: notice.types.group_increase
+          type: switch
+          label: 成员增加
+          width: third
+        - key: notice.types.group_decrease
+          type: switch
+          label: 成员减少
+          width: third
+        - key: notice.types.group_card
+          type: switch
+          label: 群名片更新
+          width: third
+        - key: notice.types.group_upload
+          type: switch
+          label: 群文件上传
+          width: third
+        - key: notice.types.friend_add
+          type: switch
+          label: 好友添加
+          width: third
+        - key: notice.types.honor
+          type: switch
+          label: 群荣誉变更
+          width: third
+        - key: notice.types.lucky_king
+          type: switch
+          label: 红包运气王
+          width: third
+        - key: notice.types.offline_file
+          type: switch
+          label: 离线文件
+          width: third
+        - key: notice.types.group_dismiss
+          type: switch
+          label: 群解散
+          width: third
+        - key: notice.types.essence
+          type: switch
+          label: 精华消息
+          width: third
+        - key: notice.types.title
+          type: switch
+          label: 群头衔变更
+          width: third
+        - key: notice.types.profile_like
+          type: switch
+          label: 名片点赞
+          width: third
+        - key: notice.types.group_msg_emoji_like
+          type: switch
+          label: 消息表情回应
+          width: third
+          help: 群里有人给消息贴表情时注入系统事件；忙碌群建议关闭。
+    - id: decision
+      title: 回复决策
+      icon: 🧠
+      description: 决策模型作为统一网关，判断是否回复、@ 谁 / 引用哪条，以及回复方向
+      fields:
+        - key: _decision_help
+          type: static
+          width: full
+          text: "开启后，所有通过访问控制的消息都会先交给决策模型；包括 @ / 命中唤醒词的\n群消息和私聊，它都有权决定保持沉默。未启用或调用失败时回退到规则判断。"
+        - key: decision.enabled
+          type: switch
+          label: 启用决策模型
+        - key: decision.api_key
+          type: password
+          label: API Key
+          width: full
+          help: api_key / base_url / model 留空则复用 config.json 的主模型。
+        - key: decision.base_url
+          type: text
+          label: Base URL
+          width: full
+          monospace: true
+        - key: decision.model
+          type: text
+          label: 模型
+          width: full
+          monospace: true
+        - key: decision.params
+          type: json
+          label: 模型参数
+          width: full
+        - key: decision.history_size
+          type: number
+          label: 决策历史条数
+          min: 0
+        - key: decision.timeout
+          type: number
+          label: 调用超时
+          unit: 秒
+          min: 1
+        - key: decision.allow_at
+          type: switch
+          label: 允许决策模型 @ 人
+          help: 关闭后仍可引用，但所有 @ 目标都会被丢弃（适合觉得群里老是 @ 人太吵）。
+        - key: decision.system_prompt
+          type: textarea
+          label: 决策系统提示词
+          width: full
+          rows: 8
+          help: 留空使用内置提示词（默认不@、不引用）。@ 目标与引用 id 仍会经过代码校验：只能 @ 本轮消息发送者，引用必须来自模型看到的历史。
+        - key: decision.wait.enabled
+          type: switch
+          label: 允许 planner 先等待
+          help: 对话可能还没说完时，先等一小段时间再判断；新消息会立即取消等待。
+        - key: decision.wait.default_seconds
+          type: number
+          label: 默认等待时长
+          unit: 秒
+          min: 1
+        - key: decision.wait.min_seconds
+          type: number
+          label: 最短等待
+          unit: 秒
+          min: 0
+        - key: decision.wait.max_seconds
+          type: number
+          label: 最长等待
+          unit: 秒
+          min: 1
+        - key: decision.wait.max_rounds
+          type: number
+          label: 最多连续等待轮数
+          min: 1
+          help: 等待被新消息取消后，下一次 wait 仍计入同一段连续等待。
+        - key: decision.wait.max_total_seconds
+          type: number
+          label: 连续等待累计上限
+          unit: 秒
+          min: 0
+          help: 同一段对话累计等待时长上限，0 = 不限；超出预算的最后一轮会被自动缩短。
+        - key: decision.wait.reset_seconds
+          type: number
+          label: 连续等待重置间隔
+          unit: 秒
+          min: 0
+          help: 安静这么久后重置连续等待计数，0 = 只在真正发言/沉默、清空或停止后重置。
+        - key: decision.wait.replan
+          type: switch
+          label: 超时后重新询问 planner
+          help: 关闭后直接按 wait 判定里的 reply_after_wait 决定，省一次模型调用。
+    - id: reply
+      title: 回复发送
+      icon: 💬
+      fields:
+        - key: _reply_help
+          type: static
+          width: full
+          text: "分段与合并转发互不冲突：先按空行 / 智能分段拆成多条消息；纯文本字符数\n超过 forward.threshold 时改为合并转发，发送失败会自动回退为普通分段。\n命令输出 / 错误提示始终按普通消息发送，不会折叠成合并转发。\n若回复里出现分段标志（默认 [SPLIT]），则最高优先级按标志切分，既不合并\n转发也不受最多分段限制，标志本身不会发送。"
+        - key: reply.split_length
+          type: number
+          label: 长消息切分长度
+          unit: 字符
+          min: 1
+        - key: reply.min_interval
+          type: number
+          label: 分段发送间隔
+          unit: 秒
+          min: 0
+          step: 0.1
+        - key: reply.quote_reply
+          type: switch
+          label: 以引用回复方式发送
+        - key: reply.segmentation.enabled
+          type: switch
+          label: 启用消息分段
+          help: 关闭后整条回复只发一条消息，仅按切分长度做超长兜底。
+        - key: reply.segmentation.max_segments
+          type: number
+          label: 单次最多分段
+          min: 1
+          max: 20
+        - key: reply.segmentation.marker.enabled
+          type: switch
+          label: 启用分段标志
+          help: 模型在正文里写 [SPLIT] 时按标志拆成多条消息，标志本身不会被发送；优先级高于智能分段与合并转发。
+        - key: reply.segmentation.marker.text
+          type: text
+          label: 分段标志文本
+          placeholder: '[SPLIT]'
+          monospace: true
+          visible_if: reply.segmentation.marker.enabled
+        - key: reply.segmentation.marker.max_segments
+          type: number
+          label: 按标志最多拆分
+          min: 0
+          max: 20
+          visible_if: reply.segmentation.marker.enabled
+          help: 0 表示不限制；超出后剩余内容合并到最后一条，防止刷屏。
+        - key: reply.segmentation.marker.prompt_hint
+          type: switch
+          label: 提示词里教模型用分段标志
+          visible_if: reply.segmentation.marker.enabled
+          help: 关闭后模型不会主动写这个标志，但写了仍会被识别并从消息里去掉。
+        - key: reply.segmentation.smart.enabled
+          type: switch
+          label: 智能分段
+          help: 交给独立模型判断怎么分段；失败时自动回退到规则分段。
+        - key: reply.segmentation.smart.api_key
+          type: password
+          label: 智能分段 API Key
+          width: full
+          visible_if: reply.segmentation.smart.enabled
+          help: 三项留空则复用主模型；填全则使用独立模型。
+        - key: reply.segmentation.smart.base_url
+          type: text
+          label: 智能分段 Base URL
+          width: full
+          monospace: true
+          visible_if: reply.segmentation.smart.enabled
+        - key: reply.segmentation.smart.model
+          type: text
+          label: 智能分段模型
+          width: full
+          monospace: true
+          visible_if: reply.segmentation.smart.enabled
+        - key: reply.segmentation.smart.params
+          type: json
+          label: 智能分段模型参数
+          width: full
+          visible_if: reply.segmentation.smart.enabled
+        - key: reply.segmentation.smart.timeout
+          type: number
+          label: 智能分段超时
+          unit: 秒
+          min: 1
+          visible_if: reply.segmentation.smart.enabled
+        - key: reply.segmentation.smart.min_length
+          type: number
+          label: 低于该长度跳过智能分段
+          unit: 字符
+          min: 0
+          visible_if: reply.segmentation.smart.enabled
+        - key: reply.segmentation.smart.system_prompt
+          type: textarea
+          label: 智能分段系统提示词
+          width: full
+          rows: 6
+          visible_if: reply.segmentation.smart.enabled
+        - key: reply.forward.enabled
+          type: switch
+          label: 长回复折叠为合并转发
+        - key: reply.forward.threshold
+          type: number
+          label: 折叠阈值
+          unit: 字符
+          min: 0
+          help: 0 表示关闭折叠。
+        - key: reply.forward.node_max_length
+          type: number
+          label: 单个转发节点上限
+          unit: 字符
+          min: 0
+          help: 0 表示整个回复塞进一个节点。
+        - key: reply.forward.nickname
+          type: text
+          label: 转发节点昵称
+          placeholder: 留空使用机器人昵称
+        - key: intermediate.show_intermediate_reply
+          type: switch
+          label: 发送中间回复
+        - key: intermediate.show_thinking
+          type: switch
+          label: 发送思考摘要
+        - key: intermediate.thinking_template
+          type: textarea
+          label: 思考消息模板
+          width: full
+          rows: 3
+          help: 可用 {step} 与 {content}。
+        - key: intermediate.show_tool_calls
+          type: switch
+          label: 发送工具调用提示
+        - key: intermediate.tool_call_template
+          type: textarea
+          label: 工具调用模板
+          width: full
+          rows: 2
+          help: 可用 {name} 与 {arguments}。
+    - id: quoted
+      title: 引用与媒体
+      icon: 📎
+      fields:
+        - key: _quoted_help
+          type: static
+          width: full
+          text: "收到引用 / 合并转发时，会调用 get_msg / get_forward_msg 展开正文、图片与文件，\n再注入模型上下文。下面的深度与数量限制用于防止恶意深链或循环转发。"
+        - key: quoted_message.enabled
+          type: switch
+          label: 解析引用与合并转发
+        - key: quoted_message.max_component_depth
+          type: number
+          label: 组件递归深度
+          min: 0
+        - key: quoted_message.max_forward_depth
+          type: number
+          label: 转发套娃层数
+          min: 0
+        - key: quoted_message.max_forward_fetch
+          type: number
+          label: 单次最多抓取条数
+          min: 0
+        - key: quoted_message.max_images
+          type: number
+          label: 最多注入图片数
+          min: 0
+        - key: quoted_message.max_files
+          type: number
+          label: 最多注入文件数
+          min: 0
+        - key: quoted_message.max_text_chars
+          type: number
+          label: 正文截断长度
+          unit: 字符
+          min: 0
+        - key: quoted_message.max_forward_media
+          type: number
+          label: 聊天记录图片缓存数
+          min: 0
+          help: 合并转发里的图片最多本地缓存多少张，供 QQ 面板显示；0 表示不限制。
+        - key: quoted_message.resolve_images
+          type: switch
+          label: 解析图片 URL
+        - key: quoted_message.download_files
+          type: switch
+          label: 下载引用文件
+          help: 下载到 data/plugin_data/qq_adapter/files/ 供模型读取。
+        - key: quoted_message.max_file_size
+          type: number
+          label: 单文件下载上限
+          unit: 字节
+          min: 0
+          step: 1048576
+          help: 0 表示不限制。
+        - key: media.mode
+          type: radio
+          label: 出站媒体模式
+          width: full
+          options:
+            - value: auto
+              label: 自动
+            - value: path
+              label: file 路径
+            - value: base64
+              label: base64
+          help: auto 在本机用 file://，远程自动转 base64://。
+        - key: media.max_base64_mb
+          type: number
+          label: base64 体积上限
+          unit: MiB
+          min: 0
+          help: 0 表示不限制；超出后会回退到 file:// 路径。
+        - key: tools.enabled
+          type: switch
+          label: 向模型暴露 QQ 工具
+          help: 发消息 / 发表情 / 戳一戳 / 撤回 / 查询等。
+    - id: panel
+      title: 面板与调试
+      icon: 🖥️
+      fields:
+        - key: panel.avatars
+          type: switch
+          label: 显示群 / 用户头像
+          help: 头像由后端代理 QQ 官方 qlogo 并缓存到本地。
+        - key: panel.avatar_url_template
+          type: text
+          label: 自定义头像地址模板
+          width: full
+          monospace: true
+          placeholder: https://example.com/{kind}/{id}/{size}
+          help: 可用占位符 {kind}（group/user）、{id}、{size}；留空使用官方 CDN。
+        - key: debug.log_events
+          type: switch
+          label: 打印 OneBot 原始事件
+          help: 只对 QQ 适配器生效；排查连接、消息解析、planner 时开启。

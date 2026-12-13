@@ -1,0 +1,181 @@
+title: Long Term Memory
+description: Long-term memory plugin (Atom + Hybrid, ported).
+fields:
+  enabled:
+    type: boolean
+    default: true
+  persona_id:
+    type: string
+    default: ''
+    description: 人格 ID（可选覆盖）： 留空 = 按运行时人格自动隔离，记忆存放在 data/plugin_data/long_term_memory/{character_id}/ 未设置 character_id 时使用 data/plugin_data/long_term_memory/_Default/。 填写固定值（如 "猫宫千雪"）= 所有会话共用该目录，适合单角色部署。
+  debug:
+    type: boolean
+    default: false
+  embedding:
+    type: object
+    fields:
+      provider:
+        type: string
+        default: online
+        description: 'online: OpenAI 兼容 /v1/embeddings（SiliconFlow/OpenAI/本地服务均可） local : 本地 sentence-transformers（需另装 sentence-transformers）'
+      online:
+        type: object
+        fields:
+          base_url:
+            type: string
+            default: ''
+            description: 留空则自动复用 summary_model 的 base_url / api_key
+          api_key:
+            type: string
+            default: ''
+          model:
+            type: string
+            default: BAAI/bge-m3
+          dimensions:
+            type: string
+            default:
+            description: 向量维度；留空表示不发送该参数（SiliconFlow 的 bge-m3 不支持 dimensions）
+          timeout:
+            type: integer
+            default: 60
+          batch_size:
+            type: integer
+            default: 32
+      local:
+        type: object
+        fields:
+          model:
+            type: string
+            default: shibing624/text2vec-base-chinese
+          device:
+            type: string
+            default: cpu
+          local_files_only:
+            type: boolean
+            default: false
+  store:
+    type: object
+    fields:
+      db_path:
+        type: string
+        default: ''
+        description: 留空则使用默认 data/plugin_data/long_term_memory/{persona}/atoms.db
+      vector_path:
+        type: string
+        default: ''
+        description: 留空则使用默认 data/plugin_data/long_term_memory/{persona}/vectors.npy
+  user_json_path:
+    type: string
+    default: ''
+    description: '用户可手动编辑的永久记忆文件（留空则用当前人格目录下的 user_memory.json） 格式: {"memories": [{"content": "...", "type": "preference", "importance": 8, "tags": ["..."]}]}'
+  consolidation_interval:
+    type: integer
+    default: 5
+    description: 每 N 轮对话触发一次后台记忆整理（0 表示关闭轮次触发，仅靠空闲兜底）
+  consolidation_idle_seconds:
+    type: integer
+    default: 120
+    description: 会话空闲超过 N 秒也触发一次整理（短对话兜底）；0 表示关闭时间触发。 只整理自上次整理以来新增的消息，不会重复喂整段上下文。
+  recent_message_count:
+    type: integer
+    default: 40
+    description: 参与总结的最近消息数量
+  retrieval_top_k:
+    type: integer
+    default: 5
+    description: 混合检索返回的记忆条数
+  retrieval:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      use_keyword_extractor:
+        type: boolean
+        default: true
+        description: 是否用 LLM 从用户消息提取关键词（失败回退 jieba 分词）
+      include_global:
+        type: boolean
+        default: true
+        description: 是否始终检索全局(scope=global)记忆
+      max_chars:
+        type: integer
+        default: 1200
+        description: 注入文本的最大字符数
+  isolation:
+    type: object
+    fields:
+      platform:
+        type: boolean
+        default: true
+        description: 按平台隔离：web（WebUI）/ qq（QQ 群与私聊）/ cli（终端）互不可见。
+      workspace:
+        type: boolean
+        default: true
+        description: 按工作区隔离：作用域里带上当前工作区目录（目录名 + 路径哈希）。 两个会话即使在同一个前端，只要工作区不同就互不可见。
+      legacy:
+        type: boolean
+        default: true
+        description: '升级前写入的旧格式记录（只有 group: / person:web: 前缀，没有平台与 工作区后缀）是否仍然参与召回。默认 true：升级后老记忆不会突然“失踪”。 新写入一律是新格式；确认不再需要旧记录后可以改成 false 获得严格隔离。'
+      share_global:
+        type: boolean
+        default: true
+        description: scope=global 的「公共记忆桶」是否跨平台/工作区注入。 （同时受上面 retrieval.include_global 控制，任一为 false 都不注入。）
+    description: ============================================================================= 记忆隔离 ============================================================================= 一条记忆属于哪个「作用域」决定了它在哪些会话里能被召回。开启后作用域是 <会话>@<平台>:<工作区> 例如： person:web:Admin@web:Chiyuki_Agent-main-20261112-1a2b3c4d group:123456789@qq:Chiyuki_Agent-main-20261112-1a2b3c4d 于是「WebUI 的 A 工作区」「QQ 的某个群」「CLI」各看各的记忆，互不继承。
+  lifespan:
+    type: object
+    fields:
+      decay_interval:
+        type: integer
+        default: 3600
+      cleanup_threshold:
+        type: number
+        default: 0.3
+      cleanup_days:
+        type: integer
+        default: 30
+  archive:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      backfill_on_startup:
+        type: boolean
+        default: true
+        description: 启动时把 QQ 适配器已落盘的历史聊天回灌进档案（按 mid 去重，可重复执行）
+      retention_days:
+        type: integer
+        default: 0
+        description: 保留天数；0 = 永久保留。>0 时启动回灌后会清理更早的档案
+      auto_inject:
+        type: boolean
+        default: true
+        description: 用户说「刚才 / 上次 / 还记得」时自动带出最近一段原文
+      inject_max_chars:
+        type: integer
+        default: 600
+      inject_max_hours:
+        type: integer
+        default: 2
+      max_message_chars:
+        type: integer
+        default: 1500
+        description: 单条原话最大长度，超出截断，避免一条长回复撑爆文件
+      include_noise:
+        type: boolean
+        default: false
+        description: 回灌时是否保留内部思考（💭）和工具调用（🛠）记录，默认不保留
+    description: ============================================================================= 分层原话档案（日 / 小时 / 分钟） ============================================================================= 目录：data/plugin_data/long_term_memory/{persona}/archive/{scope}/ 2026-11-07.md          -> 日索引，每个有内容的小时一行 2026-11-07/19.md       -> 19 点的小文件，按「## 19:18」切分钟节点 写入是纯文本追加，不调用模型，所以不消耗 token；回想时先看日索引，再只读 命中的那个小时文件，在分钟节点里定位到具体一段。空分钟不建节点。 =============================================================================
+  summarizer:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      temperature:
+        type: number
+        default: 0.5
+      max_tokens:
+        type: integer
+        default: 4096

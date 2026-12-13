@@ -1,0 +1,214 @@
+title: 自我学习
+description: 从聊天中提取用户画像、表达风格、群黑话与对话样例，按权重和置信度注入后续回复。数据落在 data/plugin_data/self_learning/。
+fields:
+  enabled:
+    type: boolean
+    default: true
+  debug:
+    type: boolean
+    default: false
+  data_dir:
+    type: string
+    default: ''
+  persona_id:
+    type: string
+    default: ''
+  collect:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      min_message_chars:
+        type: integer
+        default: 2
+      min_info_chars:
+        type: integer
+        default: 4
+      max_message_chars:
+        type: integer
+        default: 2000
+      ignore_commands:
+        type: boolean
+        default: true
+      scopes:
+        type: array
+        default:
+          - group
+          - person
+          - global
+        items:
+          type: string
+  consolidation:
+    type: object
+    fields:
+      interval_turns:
+        type: integer
+        default: 8
+      idle_seconds:
+        type: integer
+        default: 180
+      recent_message_count:
+        type: integer
+        default: 60
+      max_buffer:
+        type: integer
+        default: 200
+      learn_dialogues:
+        type: boolean
+        default: true
+  extraction:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      temperature:
+        type: number
+        default: 0.3
+      max_tokens:
+        type: integer
+        default: 3000
+      system_prompt:
+        type: string
+        default: "你是一个社交学习助手。请从下面的聊天记录中提取关于「说话人」的长期知识，并严格以 JSON 输出。\n\n## 当前时间\n{time}\n\n## 记录格式（非常重要）\n- 每行以 ``[user]`` 或 ``[assistant]`` 开头，``[user]`` 行后面可能带说话人显示名。\n- ``[user]`` 行是群成员/用户说的话，是唯一允许被提取的来源。\n- ``[assistant]`` 行是 AI 助手（猫娘「千雪」）本人的回复，**禁止**从中提取 profile / expressions，也禁止把它的口癖、人设、自称当成用户或群的风格。\n- 群聊里 ``[user]`` 行首会带显示名（如 ``张三(123456):``），提取时以该显示名为准。\n\n## 提取要求（质量优先，宁缺毋滥）\n1. 只提取有长期价值、可复用的信息；忽略一次性闲聊、寒暄、无意义灌水。\n2. 不要重复聊天里已经显而易见的内容；不要编造没有依据的信息。\n3. profile（用户画像）：关于某个**具体的人**的稳定事实、偏好、身份、关系、习惯。\n   - subject 必须是某个人（显示名或QQ号），**绝不能**是群名，也不能是 AI 助手本人。\n   - field 用「偏好 / 身份 / 关系 / 事实 / 习惯」之一，value 写具体内容。\n   - confidence 是 0~1 的小数，只有聊天里有明确依据时才给高置信度。\n4. expressions（表达风格）：某个**具体的人**常用的口头禅、语气、说话习惯。\n   - 每条必须给出 speaker（该人的显示名）。\n   - 只收录有辨识度、会重复出现的说法，不要把普通句子当口癖。\n5. **不要输出 jargon**：群内黑话由独立的统计模块负责，这里留空即可。\n6. 若某条无法确定归属到具体的人，就不要输出。\n\n## 输出 JSON 格式（两个键都可为空数组）\n{\n  \"profile\": [\n    {\"subject\": \"说话人显示名或QQ号\", \"field\": \"偏好|身份|关系|事实|习惯\", \"value\": \"具体内容\", \"confidence\": 0.0}\n \
+          \ ],\n  \"expressions\": [\n    {\"speaker\": \"说话人显示名\", \"text\": \"经常出现的说法\", \"style\": \"语气/风格描述\", \"tags\": [\"标签\"], \"example\": \"例句\"}\n  ]\n}\n\n只输出 JSON，不要 markdown 代码块，不要任何多余文字。"
+      learn_profile:
+        type: boolean
+        default: true
+      learn_expressions:
+        type: boolean
+        default: true
+      learn_jargon:
+        type: boolean
+        default: false
+      exclude_names:
+        type: array
+        default: []
+        items:
+          type: string
+  jargon:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      min_frequency:
+        type: integer
+        default: 4
+      min_term_chars:
+        type: integer
+        default: 2
+      min_score:
+        type: number
+        default: 0.12
+      max_candidates_per_call:
+        type: integer
+        default: 12
+      throttle_turns:
+        type: integer
+        default: 2
+      jieba_freq_threshold:
+        type: integer
+        default: 100
+      exclude_terms:
+        type: array
+        default: []
+        items:
+          type: string
+      system_prompt:
+        type: string
+        default: "你是群聊黑话分析助手。下面给出了从某个群聊中统计出的候选词及其上下文例句。\n请判断哪些是**该群特有的黑话 / 缩写 / 内部梗**，并给出含义；通用词、人名、普通网络用语不要收录。\n\n## 判断标准\n- 只收录外人不看上下文会误解、或带群内特殊含义的词。\n- 无法从上下文合理推断含义的，宁可跳过，也不要编造。\n- confidence 是 0~1 的小数。\n\n## 输出 JSON 格式\n{\"jargon\": [{\"term\": \"候选词\", \"meaning\": \"在该群里的含义\", \"examples\": [\"例句\"], \"confidence\": 0.0}]}\n\n只输出 JSON，不要 markdown 代码块，不要任何多余文字。"
+  dialogue:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      max_pairs:
+        type: integer
+        default: 40
+      min_user_chars:
+        type: integer
+        default: 3
+      min_reply_chars:
+        type: integer
+        default: 2
+      min_confidence:
+        type: number
+        default: 0.4
+  review:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: false
+  decay:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      half_life_days:
+        type: integer
+        default: 30
+      min_weight:
+        type: number
+        default: 0.05
+      maintenance_interval_seconds:
+        type: integer
+        default: 3600
+  retrieval:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      profile_top_k:
+        type: integer
+        default: 6
+      expression_top_k:
+        type: integer
+        default: 4
+      jargon_top_k:
+        type: integer
+        default: 5
+      dialogue_top_k:
+        type: integer
+        default: 3
+      max_chars:
+        type: integer
+        default: 1500
+      min_confidence:
+        type: number
+        default: 0.3
+      min_weight:
+        type: number
+        default: 0.05
+      relevance_weight:
+        type: number
+        default: 1.5
+  system_injection:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: false
+      text:
+        type: string
+        default: 下面注入的 <learned_knowledge> 是你从长期聊天中逐渐了解到的信息，可用于更好地理解用户；但它们是推断而非绝对事实，若与当前对话冲突以当前对话为准。
+  server:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      host:
+        type: string
+        default: 0.0.0.0
+      port:
+        type: integer
+        default: 8093
+      token:
+        type: string
+        default: ''

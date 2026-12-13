@@ -1,0 +1,14 @@
+title: Ask
+description: '``ask`` plugin — let the model ask the user a question and wait.'
+fields:
+  enabled:
+    type: boolean
+    default: true
+  tools:
+    type: boolean
+    default: true
+    description: 是否注册 ask_user 工具
+  timeout:
+    type: integer
+    default: 600
+    description: 等待用户回答的最长秒数

@@ -1,0 +1,62 @@
+title: MCP 桥接
+description: |
+  把外部 MCP 服务器暴露成 Agent 工具。配置文件是一个数组，每个元素描述
+  一个 MCP 服务器；支持 stdio、SSE 与 Streamable HTTP 三种传输方式。
+
+  stdio 示例：
+    - name: filesystem
+      transport: stdio
+      command: npx
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "/path"]
+
+  HTTP 示例：
+    - name: Exa_Search
+      transport: streamable-http
+      url: https://mcp.exa.ai/mcp
+
+file: config.json
+root: array
+default: []
+items:
+  type: object
+  fields:
+    name:
+      type: string
+      description: 工具来源的显示名，也是远程工具的命名空间前缀。
+    transport:
+      type: string
+      default: stdio
+      description: stdio / sse / streamable-http。
+    command:
+      type: string
+      default: ''
+      description: stdio 传输要启动的命令（如 npx / uvx / python）。
+    args:
+      type: array
+      default: []
+      items: {type: string}
+      description: 传给 command 的参数。
+    env:
+      type: object
+      default: {}
+      description: 启动子进程时附加的环境变量。
+    cwd:
+      type: string
+      default: ''
+      description: stdio 子进程的工作目录；留空使用项目根目录。
+    url:
+      type: string
+      default: ''
+      description: sse / streamable-http 的服务地址。
+    headers:
+      type: object
+      default: {}
+      description: HTTP 请求头，例如 API Key。
+    timeout:
+      type: number
+      default: 30
+      description: 建立连接与单次调用的超时秒数。
+    enabled:
+      type: boolean
+      default: true
+      description: 关闭后不加载这个服务器。

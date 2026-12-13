@@ -1,0 +1,71 @@
+title: Gif Reader
+description: '``gif_reader`` plugin — let the model actually read animated images.'
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: gif_reader 插件配置 让 AI 真正“看懂”动图：把 GIF / APNG / WebP 动画拆成若干静态帧， 并在这些帧前注入“这是动图、下面是按时间顺序抽取的帧”的提示。 只处理动画图片（静态图片原样透传），对 QQ / WebUI / CLI / 工具附件全局生效。
+  debug:
+    type: boolean
+    default: false
+  language:
+    type: string
+    default: ''
+    description: 语言：留空跟随 config.json 的 language
+  max_frames:
+    type: integer
+    default: 6
+    description: 最多抽取多少帧（按整个动画的时间轴等间隔取样）
+  max_dim:
+    type: integer
+    default: 512
+    description: 单帧最长边（像素）；0 表示不缩放
+  jpeg_quality:
+    type: integer
+    default: 80
+    description: 抽帧后编码为 JPEG 的质量（1-95）
+  animated_formats:
+    type: array
+    default:
+      - gif
+      - apng
+      - webp
+    items:
+      type: string
+    description: 允许处理的动画格式（按文件内容识别，不看扩展名）
+  platforms:
+    type: array
+    default: []
+    items:
+      type: string
+    description: 只在这些前台生效，留空表示全部；可选 qq / web / cli
+  describe_frames:
+    type: boolean
+    default: true
+    description: 纯文本主模型需要视觉模型转述图片时，是否也拆帧后再描述
+  describe_max_frames:
+    type: integer
+    default: 4
+    description: 转述时一次请求最多带几帧（这些帧会一起发给视觉模型，只要求返回一条整体描述）
+  max_bytes:
+    type: integer
+    default: 20971520
+    description: 单张动图的最大字节数（读取 / 下载上限）
+  download_timeout:
+    type: integer
+    default: 20
+    description: 远程下载超时（秒）
+  prompt:
+    type: string
+    default: ''
+    description: 覆盖提示词模板（仅原生看图路径，即主模型自己看帧时生效）；留空使用 i18n 默认文案 可用占位符：{kind_label} {total_frames} {duration}（已是「约 N 秒」短语）{loop} {frames} 纯文本主模型的转述路径固定使用内置文案（说明“帧已交给视觉模型，下面是整体描述”）， 避免提示里说“下面给出 N 帧”但主模型其实只能看到一段文字。
+  cache:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+      max_items:
+        type: integer
+        default: 32
+        description: 已展开动图的缓存条数（同一张动图在一轮里会被“描述 + 原生看图”各用一次）
