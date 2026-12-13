@@ -1,0 +1,13 @@
+{
+  "ask_26e3becfda": "Configuration reloaded",
+  "ask_2a8e09c0cb": "Timeout in seconds, defaults to plugin config (600)",
+  "ask_30d65a89aa": "Ask the user a question and wait for an answer (Ask, across CLI / Web / QQ)",
+  "ask_368d12f7dc": "The current platform cannot ask interactive questions; please ask the user directly in your reply.",
+  "ask_3e6c7bdd6b": "Failed to read configuration {0}: {1}",
+  "ask_64b63f0f27": "Optional candidate options; if provided, the user can select directly",
+  "ask_6668f8c029": "question cannot be empty",
+  "ask_7fcf004190": "Ask the user a question and block until they answer (similar to opencode's Ask). Use when requirements are unclear, a choice must be made among multiple options, or key information is missing. The answer is returned to you as the result of this tool. options is optional: provide candidates for the user to pick; multi=true allows multiple selections. Do not use it for casual chat.",
+  "ask_954fdf7f5c": "The user did not answer within the time limit; continue with the available information or ask again later.",
+  "ask_97d90334ce": "Whether to allow multiple selections, default false",
+  "ask_aded6fa0f0": "The question to ask the user"
+}

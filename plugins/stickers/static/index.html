@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>表情包管理 · Chiyuki</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: #14161a; color: #e6e6e6; }
+  header { position: sticky; top: 0; background: #1b1e24; border-bottom: 1px solid #2a2f38;
+           padding: 14px 20px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; z-index: 5; }
+  h1 { font-size: 18px; margin: 0 12px 0 0; font-weight: 600; }
+  input[type=text] { background: #101216; border: 1px solid #2f3540; color: #e6e6e6;
+                     padding: 8px 10px; border-radius: 8px; outline: none; min-width: 220px; }
+  label.toggle { font-size: 12px; color: #b6bdc9; display: flex; align-items: center; gap: 6px; }
+  button { background: #2a6df4; color: #fff; border: 0; border-radius: 8px;
+           padding: 8px 14px; cursor: pointer; font-size: 13px; }
+  button.ghost { background: #262b33; }
+  button.danger { background: #7a2130; }
+  button:hover { filter: brightness(1.12); }
+  .count { margin-left: auto; color: #8b93a1; font-size: 13px; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+          gap: 14px; padding: 20px; }
+  .card { background: #1b1e24; border: 1px solid #262b33; border-radius: 12px;
+          overflow: hidden; display: flex; flex-direction: column; }
+  .thumb { height: 150px; display: flex; align-items: center; justify-content: center;
+           background: #0e1013; color: #4d5563; font-size: 12px; }
+  .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .meta { padding: 10px; font-size: 12px; color: #b6bdc9; flex: 1; }
+  .meta .desc { color: #e6e6e6; margin-bottom: 4px; word-break: break-word; }
+  .meta .id { color: #6f7786; font-family: ui-monospace, monospace; }
+  .badge { display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: 11px; }
+  .badge.kept { background: #14432a; color: #7ee2a8; }
+  .badge.mem { background: #3a3320; color: #e2cf7e; }
+  .badge.banned { background: #43141c; color: #e27e8f; }
+  .actions { display: flex; gap: 6px; padding: 0 10px 10px; }
+  .actions button { flex: 1; padding: 6px 0; font-size: 12px; }
+  .empty { padding: 60px 20px; text-align: center; color: #6f7786; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🐱 表情包管理</h1>
+  <input id="search" type="text" placeholder="按描述 / 情绪 / 名称搜索…">
+  <label class="toggle"><input id="keptOnly" type="checkbox"> 只看已收藏</label>
+  <button id="refresh" class="ghost">刷新</button>
+  <button id="uploadBtn">上传图片</button>
+  <input id="uploadInput" type="file" accept="image/*" multiple hidden>
+  <span class="count" id="count"></span>
+</header>
+<div id="grid"></div>
+
+<script>
+const grid = document.getElementById('grid');
+const countEl = document.getElementById('count');
+const search = document.getElementById('search');
+const keptOnly = document.getElementById('keptOnly');
+
+async function load() {
+  const q = search.value.trim();
+  const url = '/api/stickers?query=' + encodeURIComponent(q)
+            + '&kept_only=' + (keptOnly.checked ? 'true' : 'false');
+  const res = await fetch(url);
+  const data = await res.json();
+  countEl.textContent = '已收藏 ' + (data.kept_count ?? 0) + ' / 共认识 ' + (data.count ?? 0);
+  const items = data.items || [];
+  if (!items.length) { grid.innerHTML = '<div class="empty">还没有表情包～</div>'; return; }
+  grid.innerHTML = '';
+  for (const it of items) {
+    const card = document.createElement('div');
+    card.className = 'card';
+    const desc = it.description || it.name || '(未命名)';
+    const emotions = (it.emotions || []).join(' / ');
+    let badge = '<span class="badge mem">仅认识</span>';
+    if (it.banned) badge = '<span class="badge banned">已禁用</span>';
+    else if (it.kept) badge = '<span class="badge kept">已收藏</span>';
+    const thumb = it.url
+      ? `<img loading="lazy" src="${it.url}" alt="">`
+      : '<span>（图片已忘记）</span>';
+    card.innerHTML = `
+      <div class="thumb">${thumb}</div>
+      <div class="meta">
+        <div class="desc"></div>
+        <div>${badge} ${emotions ? '🏷 ' + emotions : ''} ${it.animated ? ' · 动画' : ''}</div>
+        <div class="id">${it.id} · 用${it.use_count || 0}次 · 见${it.times_seen || 1}次</div>
+      </div>
+      <div class="actions"></div>`;
+    card.querySelector('.desc').textContent = desc;
+
+    const actions = card.querySelector('.actions');
+    const mkBtn = (label, cls, fn) => {
+      const b = document.createElement('button');
+      b.textContent = label; if (cls) b.className = cls;
+      b.onclick = fn; actions.appendChild(b); return b;
+    };
+
+    if (it.kept) {
+      mkBtn('取消收藏', 'ghost', async () => {
+        await fetch('/api/stickers/' + it.id + '/forget', {method: 'POST'}); load();
+      });
+    } else {
+      mkBtn('收藏', '', async () => {
+        await fetch('/api/stickers/' + it.id + '/keep', {method: 'POST'}); load();
+      });
+    }
+    mkBtn('编辑', 'ghost', async () => {
+      const description = prompt('描述', it.description || '');
+      if (description === null) return;
+      const tags = prompt('情绪标签（逗号分隔）', (it.emotions || []).join(','));
+      if (tags === null) return;
+      await fetch('/api/stickers/' + it.id, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({description, emotions: tags.split(/[,，、]/).map(s => s.trim()).filter(Boolean)})
+      });
+      load();
+    });
+    if (!it.banned) {
+      mkBtn('禁用', 'ghost', async () => {
+        await fetch('/api/stickers/' + it.id + '/ban', {method: 'POST'}); load();
+      });
+    }
+    mkBtn('删除', 'danger', async () => {
+      if (!confirm('彻底删除这个表情（连同识别记忆）？')) return;
+      await fetch('/api/stickers/' + it.id, {method: 'DELETE'});
+      load();
+    });
+    grid.appendChild(card);
+  }
+}
+
+document.getElementById('refresh').onclick = load;
+keptOnly.onchange = load;
+search.addEventListener('keydown', e => { if (e.key === 'Enter') load(); });
+let timer = null;
+search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 300); });
+
+const uploadBtn = document.getElementById('uploadBtn');
+const uploadInput = document.getElementById('uploadInput');
+uploadBtn.onclick = () => uploadInput.click();
+uploadInput.onchange = async () => {
+  for (const file of uploadInput.files) {
+    const fd = new FormData();
+    fd.append('file', file);
+    await fetch('/api/upload', {method: 'POST', body: fd});
+  }
+  uploadInput.value = '';
+  load();
+};
+
+load();
+</script>
+</body>
+</html>

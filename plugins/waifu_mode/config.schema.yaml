@@ -1,0 +1,223 @@
+title: 陪伴模式
+description: |
+  注册「陪伴」模式：像日常一样聊天，外加作息睡眠、定时主动关心和陪伴工具。
+
+  这里只管「模式暴露哪些插件和工具」，陪伴的运行数据（作息、主动间隔、
+  消息模板、启用的会话）在 data/plugin_data/waifu_mode/settings.json，
+  由 WebUI 的「陪伴」页维护，不要在本文件里改。
+
+  默认 inherit_daily: true —— 直接沿用「日常」模式
+  （plugins/config/daily_mode/config.yaml）的插件 / 工具白名单，
+  再追加本文件的 extra_*。这样只在日常那边维护一份列表就够了；
+  想让陪伴模式用完全独立的白名单时，把 inherit_daily 改成 false。
+
+  和日常模式一样：插件白名单同时决定插件钩子是否运行，
+  例如 tts 的「每条回复自动朗读」依赖 message:after / qq:reply_sent 钩子。
+
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 是否注册「陪伴」模式。false 时插件加载后跳过：模式、陪伴工具和钩子都不注册。
+  inherit_daily:
+    type: boolean
+    default: true
+    description: |
+      true = 沿用「日常」模式的插件 / 工具白名单再追加 extra_*；
+      false = 使用下面的 plugins / tool_plugins（留空则回落到日常模式的内置默认）。
+  plugins:
+    type: array
+    items: {type: string}
+    default: []
+    description: |
+      仅 inherit_daily: false 时生效的插件白名单。留空 = 使用日常模式的内置默认列表。
+      waifu_mode 自己总会被自动加进去（陪伴工具和钩子需要它）。
+  extra_plugins:
+    type: array
+    items: {type: string}
+    default: []
+    description: 追加到最终插件列表之后的插件名，无论是否继承日常模式都生效。
+  tool_plugins:
+    type: array
+    items: {type: string}
+    default: []
+    description: |
+      仅 inherit_daily: false 时生效的工具来源白名单（写 null = 不限制来源）。
+      留空 = 使用日常模式的内置默认。
+  extra_tool_plugins:
+    type: array
+    items: {type: string}
+    default: []
+    description: 追加到最终工具来源列表之后的插件名。
+  inline_tools:
+    type: boolean
+    default: true
+    description: 工具直接写进请求的 tools 列表；false 则只给 load_tools（陪聊时模型基本不会加载）。
+  persona_only:
+    type: boolean
+    default: true
+    description: 系统提示词只包含角色设定和模式提示词，不含 Agent 框架说明。
+  system_injections:
+    type: boolean
+    default: false
+    description: 是否允许插件往系统提示词追加任务类内容；陪伴模式默认关闭。
+  guidance_injections:
+    type: boolean
+    default: true
+    description: 是否允许插件提供聊天用法提示（QQ 的 --- 分段说明依赖它）。
+  streaming:
+    type: boolean
+    default: false
+    description: |
+      流式传输：边生成边显示回复。默认关闭，等整条回复收完再分段和显示表情；
+      开启后分段 / 表情相关的后处理钩子可能失效。
+  aliases:
+    type: array
+    items: {type: string}
+    default: [waifu, "陪伴模式"]
+    description: 模式的额外别名，/mode <别名> 也能切进来。模式 id 固定是 waifu。
+  prompt_append:
+    type: string
+    default: ""
+    description: 追加在模式提示词之后的补充说明（留空 = 只用内置提示词）。
+  continuation:
+    type: object
+    description: |
+      主动消息的「接续」策略。
+
+      陪伴模式定时主动开口时，会把最近的真实对话（角色 + 时间）作为
+      上下文一起送给模型，并在生成后检查这句话是不是只有一句泛泛的寒暄
+      （比如刚聊完吃什么，却来一句「晚上好，今天累不累」）。
+    fields:
+      context_messages:
+        type: integer
+        default: 20
+        description: 上下文里带上多少条最近消息（1–200）。越大越连贯，token 消耗也越多。
+      context_chars:
+        type: integer
+        default: 4000
+        description: |
+          聊天记录总字数预算（200–40000）。超出时保留最近的几条，
+          更早的会标成「更早的对话已省略」，避免刷满上下文。
+      idle_minutes:
+        type: integer
+        default: 10
+        description: |
+          会话在这么多分钟内有过来往，就不主动发消息（0 = 关闭这个保护）。
+          刚聊完就被「主动关心」，听起来最像忘了刚才说过什么。
+      avoid_generic_greeting:
+        type: boolean
+        default: true
+        description: 生成结果是「晚上好」「今天累不累」这类寒暄时，带上最后一轮内容重新生成。
+      generic_retry:
+        type: integer
+        default: 1
+        description: 被判成寒暄时最多重新生成几次（0–3）。0 = 只判定不重试。
+      generic_fallback:
+        type: string
+        default: skip
+        description: |
+          重新生成后仍然是寒暄时怎么办：skip = 本轮不发，等下一个间隔再试；
+          send = 照发（不推荐，容易显得话题断裂）。
+
+config_ui:
+  title: 陪伴模式
+  subtitle: 陪伴模式暴露的插件与工具
+  icon: 🌙
+  layout: sections
+  columns: 2
+  sections:
+    - title: 开关
+      icon: 🔘
+      fields:
+        - key: enabled
+          type: switch
+          label: 注册陪伴模式
+          help: 关闭后模式、陪伴工具和钩子都不注册，重载插件生效。
+        - key: inherit_daily
+          type: switch
+          label: 沿用日常模式的白名单
+          help: 关闭后使用本页下方的独立列表。
+        - key: persona_only
+          type: switch
+          label: 只用角色设定提示词
+        - key: system_injections
+          type: switch
+          label: 允许插件注入系统提示
+        - key: guidance_injections
+          type: switch
+          label: 允许聊天用法提示
+        - key: streaming
+          type: switch
+          label: 流式传输
+          help: 默认关闭；开启后分段 / 表情相关的后处理钩子可能失效。
+        - key: inline_tools
+          type: switch
+          label: 工具直接内联
+    - title: 插件白名单
+      icon: 🧩
+      description: 继承日常模式时，这里只有 extra_plugins 生效；waifu_mode 会自动加入。
+      fields:
+        - key: plugins
+          type: tags
+          label: 独立插件白名单
+          width: full
+        - key: extra_plugins
+          type: tags
+          label: 追加插件
+          width: full
+    - title: 工具白名单
+      icon: 🛠️
+      fields:
+        - key: tool_plugins
+          type: json
+          label: 独立工具来源
+          width: full
+          rows: 8
+        - key: extra_tool_plugins
+          type: tags
+          label: 追加工具来源
+          width: full
+    - title: 提示词
+      icon: 📝
+      fields:
+        - key: aliases
+          type: tags
+          label: 模式别名
+          width: full
+        - key: prompt_append
+          type: textarea
+          label: 追加提示词
+          width: full
+          rows: 6
+    - title: 主动消息接续
+      icon: 🧵
+      description: 定时主动开口时带多少上下文，以及怎么避免「刚聊完又从头问候」。
+      fields:
+        - key: continuation.context_messages
+          type: number
+          label: 上下文消息条数
+          help: 1–200，默认 20。
+        - key: continuation.context_chars
+          type: number
+          label: 上下文字数预算
+          help: 默认 4000，超出时保留最近的对话。
+        - key: continuation.idle_minutes
+          type: number
+          label: 会话活跃保护（分钟）
+          help: 刚有来往时先不打扰，默认 10；0 = 关闭。
+        - key: continuation.avoid_generic_greeting
+          type: switch
+          label: 寒暄开场自动重写
+        - key: continuation.generic_retry
+          type: number
+          label: 重写次数上限
+          help: 0–3，默认 1。
+        - key: continuation.generic_fallback
+          type: select
+          label: 重写后仍是寒暄
+          options:
+            - value: skip
+              label: 本轮不发
+            - value: send
+              label: 照发

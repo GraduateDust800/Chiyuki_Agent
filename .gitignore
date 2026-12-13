@@ -1,0 +1,58 @@
+# =============================================================================
+# Chiyuki Agent — .gitignore
+# =============================================================================
+
+# ---- 密钥 / 个人配置（绝对不要入库）--------------------------------------
+/config.json
+/REMOTE_TOKEN.txt
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+# 每个插件的运行时配置（含 api_key / OneBot access_token / cookie 等真实凭证）
+/plugins/config/
+
+# ---- 运行时数据（用户上传、记忆库、生成的图片/音频、sqlite）--------------
+/data/
+/logs/
+/.agentloops/
+*.log
+
+# ---- Python ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+*.egg-info/
+
+# ---- Node / 前端构建产物 --------------------------------------------------
+node_modules/
+*.tsbuildinfo
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ---- 系统 / 编辑器 --------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*~
+
+# ---- 备份 / 临时产物 ------------------------------------------------------
+*.bak
+*.bak.*
+*.bak-*
+*.orig
+*.rej
+dist.bak.*

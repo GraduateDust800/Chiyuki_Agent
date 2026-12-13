@@ -1,0 +1,1439 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>千雪 · 语音合成控制台</title>
+<style>
+  :root {
+    --bg: #0b0d12;
+    --surface: #12151d;
+    --surface-2: #181c26;
+    --fg: #e9edf7;
+    --muted: #8c95a9;
+    --line: rgba(255,255,255,.085);
+    --accent: #7c9dff;
+    --accent-2: #b48cff;
+    --ok: #3ddc97;
+    --warn: #ffcc66;
+    --bad: #ff6b81;
+    --shadow: 0 14px 40px rgba(0,0,0,.38);
+    --radius: 16px;
+    color-scheme: dark;
+  }
+  html[data-theme="light"] {
+    --bg: #f5f7fb;
+    --surface: #ffffff;
+    --surface-2: #f1f4fa;
+    --fg: #1a2233;
+    --muted: #5d6b84;
+    --line: rgba(20,30,60,.10);
+    --accent: #4a6cf7;
+    --accent-2: #8b5cf6;
+    --ok: #12a870;
+    --warn: #b7791f;
+    --bad: #dc3545;
+    --shadow: 0 12px 34px rgba(20,35,80,.10);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: light) {
+    html[data-theme="auto"] {
+      --bg: #f5f7fb;
+      --surface: #ffffff;
+      --surface-2: #f1f4fa;
+      --fg: #1a2233;
+      --muted: #5d6b84;
+      --line: rgba(20,30,60,.10);
+      --accent: #4a6cf7;
+      --accent-2: #8b5cf6;
+      --ok: #12a870;
+      --warn: #b7791f;
+      --bad: #dc3545;
+      --shadow: 0 12px 34px rgba(20,35,80,.10);
+      color-scheme: light;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC",
+                 "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background:
+      radial-gradient(900px 380px at 8% -10%, color-mix(in oklab, var(--accent) 22%, transparent), transparent 70%),
+      radial-gradient(760px 340px at 100% 0%, color-mix(in oklab, var(--accent-2) 16%, transparent), transparent 70%),
+      var(--bg);
+    color: var(--fg);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 22px 20px 70px; }
+  header.topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 16px; padding: 14px 4px 22px;
+  }
+  .brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .logo {
+    width: 48px; height: 48px; flex: none;
+    display: grid; place-items: center; font-size: 24px;
+    border-radius: 14px;
+    background: linear-gradient(145deg, color-mix(in oklab, var(--accent) 85%, #fff 0%), var(--accent-2));
+    box-shadow: 0 8px 22px color-mix(in oklab, var(--accent) 40%, transparent);
+  }
+  .brand h1 { font-size: 20px; margin: 0; letter-spacing: .3px; }
+  .brand p { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; }
+  .topbar-actions { display: flex; align-items: center; gap: 10px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 7px 13px; border-radius: 999px; font-size: 12.5px;
+    background: var(--surface); border: 1px solid var(--line);
+    color: var(--muted); white-space: nowrap;
+  }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .pill.on { color: var(--fg); }
+  .pill.on .dot { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+  .pill.off .dot { background: var(--bad); }
+  .icon-btn {
+    width: 38px; height: 38px; border-radius: 12px; cursor: pointer;
+    background: var(--surface); color: var(--fg); border: 1px solid var(--line);
+    font-size: 16px; display: grid; place-items: center;
+    transition: transform .15s ease, background .15s ease;
+  }
+  .icon-btn:hover { transform: translateY(-1px); background: var(--surface-2); }
+  nav.tabs {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; gap: 6px; padding: 8px 0 14px;
+    backdrop-filter: blur(14px);
+  }
+  .tab-btn {
+    appearance: none; border: 1px solid transparent; cursor: pointer;
+    padding: 10px 16px; border-radius: 12px; font-size: 13.5px;
+    background: transparent; color: var(--muted); white-space: nowrap;
+    transition: all .16s ease;
+  }
+  .tab-btn:hover { color: var(--fg); background: color-mix(in oklab, var(--surface) 75%, transparent); }
+  .tab-btn.active {
+    color: var(--fg); background: var(--surface);
+    border-color: var(--line); box-shadow: var(--shadow);
+  }
+  .tab-panel { display: none; animation: fade .28s ease; }
+  .tab-panel.active { display: block; }
+  @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .card {
+    background: linear-gradient(180deg, color-mix(in oklab, var(--surface) 94%, #fff 6%), var(--surface));
+    border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 20px;
+  }
+  .grid { display: grid; gap: 16px; }
+  .grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .grid.cards { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+  .card h2 { font-size: 15px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+  .card h2 .ico { font-size: 17px; }
+  .sub { color: var(--muted); font-size: 12.5px; line-height: 1.65; margin: 0; }
+  .stat { display: flex; flex-direction: column; gap: 6px; }
+  .stat .label { color: var(--muted); font-size: 12px; letter-spacing: .4px; }
+  .stat .value { font-size: 20px; font-weight: 650; letter-spacing: .2px; }
+  .stat .value.small { font-size: 13px; font-weight: 500; word-break: break-all; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .chip {
+    font-size: 12px; padding: 5px 10px; border-radius: 999px;
+    background: var(--surface-2); border: 1px solid var(--line); color: var(--muted);
+  }
+  .chip.ok { color: var(--ok); border-color: color-mix(in oklab, var(--ok) 40%, transparent); }
+  .chip.bad { color: var(--bad); border-color: color-mix(in oklab, var(--bad) 40%, transparent); }
+  .btn {
+    appearance: none; cursor: pointer; border-radius: 10px; font-size: 13px;
+    padding: 9px 15px; border: 1px solid var(--line); background: var(--surface-2);
+    color: var(--fg); transition: all .15s ease; font-weight: 500;
+  }
+  .btn:hover { transform: translateY(-1px); border-color: color-mix(in oklab, var(--accent) 55%, transparent); }
+  .btn:active { transform: none; }
+  .btn.primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    border-color: transparent; color: #fff;
+    box-shadow: 0 8px 20px color-mix(in oklab, var(--accent) 32%, transparent);
+  }
+  .btn.ghost { background: transparent; }
+  .btn.danger { color: var(--bad); }
+  .btn:disabled { opacity: .55; cursor: not-allowed; transform: none; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .row.between { justify-content: space-between; }
+  .spacer { flex: 1; }
+  .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .field.wide { grid-column: 1 / -1; }
+  .field label { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .field .help { font-size: 11.5px; color: var(--muted); opacity: .85; line-height: 1.5; }
+  input[type="text"], input[type="password"], input[type="number"], select, textarea {
+    width: 100%; padding: 10px 12px; font-size: 13px; font-family: inherit;
+    color: var(--fg); background: var(--surface-2);
+    border: 1px solid var(--line); border-radius: 10px; outline: none;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  input:focus, select:focus, textarea:focus {
+    border-color: color-mix(in oklab, var(--accent) 65%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent);
+  }
+  textarea { resize: vertical; line-height: 1.55; }
+  textarea.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+  .switch { position: relative; display: inline-flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; }
+  .switch input { position: absolute; opacity: 0; pointer-events: none; }
+  .switch .track {
+    width: 42px; height: 24px; border-radius: 999px; background: var(--surface-2);
+    border: 1px solid var(--line); position: relative; transition: background .18s ease;
+    flex: none;
+  }
+  .switch .track::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
+    border-radius: 50%; background: var(--muted); transition: transform .18s ease, background .18s ease;
+  }
+  .switch input:checked + .track { background: color-mix(in oklab, var(--accent) 35%, transparent); border-color: color-mix(in oklab, var(--accent) 60%, transparent); }
+  .switch input:checked + .track::after { transform: translateX(18px); background: #fff; }
+  .provider-card .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
+  .provider-card .title { display: flex; align-items: center; gap: 10px; }
+  .provider-card .title h3 { font-size: 15px; margin: 0; }
+  .badge {
+    font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line);
+    color: var(--muted); background: var(--surface-2);
+  }
+  .badge.ok { color: var(--ok); border-color: color-mix(in oklab, var(--ok) 40%, transparent); }
+  .badge.warn { color: var(--warn); border-color: color-mix(in oklab, var(--warn) 40%, transparent); }
+  .card-foot { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--line); }
+  .order-list { display: flex; flex-direction: column; gap: 8px; }
+  .order-item {
+    display: flex; align-items: center; gap: 10px; padding: 9px 12px;
+    background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .order-item .idx { width: 22px; color: var(--muted); font-size: 12px; }
+  .order-item .name { flex: 1; font-size: 13px; }
+  .mini { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; font-size: 13px; }
+  .kv { display: grid; grid-template-columns: 120px 1fr; gap: 8px 14px; font-size: 13px; margin-top: 10px; }
+  .kv .k { color: var(--muted); }
+  .kv .v { word-break: break-all; }
+  .list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; margin-top: 8px; }
+  .list .item {
+    text-align: left; font-size: 12.5px; padding: 8px 10px; border-radius: 8px;
+    background: var(--surface-2); border: 1px solid var(--line); color: var(--fg);
+    cursor: pointer; word-break: break-all;
+  }
+  .list .item:hover { border-color: color-mix(in oklab, var(--accent) 55%, transparent); }
+  .status-line { font-size: 12.5px; margin-top: 10px; display: flex; align-items: center; gap: 8px; }
+  .status-line .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .status-line.ok { color: var(--ok); } .status-line.ok .dot { background: var(--ok); }
+  .status-line.bad { color: var(--bad); } .status-line.bad .dot { background: var(--bad); }
+  .audio-card { display: none; margin-top: 16px; }
+  .audio-card.show { display: block; }
+  audio { width: 100%; margin-top: 10px; }
+  .history { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+  .history .h-item { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .history .h-meta { font-size: 12px; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; }
+  .history .h-text { font-size: 13px; margin-bottom: 6px; }
+  /* StepFun voice library */
+  .voice-list { display: flex; flex-direction: column; gap: 6px; max-height: 460px; overflow: auto; margin-top: 10px; }
+  .voice-item {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+    background: var(--surface-2); border: 1px solid var(--line); border-radius: 9px;
+  }
+  .voice-item.current { border-color: color-mix(in oklab, var(--accent) 60%, transparent); }
+  .voice-item .grow { flex: 1; min-width: 0; }
+  .voice-item .vname { font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .voice-item .vid { font-size: 11px; color: var(--muted); word-break: break-all; }
+  .voice-item .vdesc {
+    font-size: 11.5px; color: var(--muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .voice-item .btn.mini { flex: none; }
+  .rec-live { color: var(--bad); border-color: color-mix(in oklab, var(--bad) 55%, transparent); }
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 20px);
+    background: var(--surface); color: var(--fg); border: 1px solid var(--line);
+    padding: 12px 18px; border-radius: 12px; box-shadow: var(--shadow);
+    font-size: 13px; opacity: 0; pointer-events: none; transition: all .25s ease;
+    max-width: min(92vw, 560px); z-index: 99;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast.ok { border-color: color-mix(in oklab, var(--ok) 45%, transparent); }
+  .toast.bad { border-color: color-mix(in oklab, var(--bad) 45%, transparent); }
+  .hint { font-size: 12px; color: var(--muted); line-height: 1.6; }
+  .divider { height: 1px; background: var(--line); margin: 16px 0; }
+  @media (max-width: 860px) {
+    .wrap { padding: 16px 14px 60px; }
+    nav.tabs { overflow-x: auto; padding-bottom: 12px; }
+    .tab-btn { padding: 9px 13px; }
+    .grid.cols-2, .grid.cols-3 { grid-template-columns: 1fr; }
+    .kv { grid-template-columns: 96px 1fr; }
+    header.topbar { padding-bottom: 14px; }
+    .brand h1 { font-size: 17px; }
+  }
+  @media (max-width: 560px) {
+    header.topbar { flex-direction: column; align-items: flex-start; gap: 10px; }
+    .topbar-actions { width: 100%; justify-content: flex-end; }
+    .brand h1 { font-size: 16px; white-space: nowrap; }
+    .brand p { font-size: 11.5px; }
+    .logo { width: 42px; height: 42px; font-size: 21px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">🎙️</div>
+      <div>
+        <h1>语音合成控制台</h1>
+        <p>TTS · StepFun · GPT-SoVITS · 多服务商自动降级</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="status-pill" class="pill"><span class="dot"></span><span id="status-text">连接中…</span></span>
+      <button id="refresh-btn" class="icon-btn" title="刷新">⟳</button>
+      <button id="theme-btn" class="icon-btn" title="切换主题">🌓</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab-btn active" data-tab="overview">概览</button>
+    <button class="tab-btn" data-tab="providers">服务商</button>
+    <button class="tab-btn" data-tab="stepfun">音色</button>
+    <button class="tab-btn" data-tab="sovits">GPT-SoVITS</button>
+    <button class="tab-btn" data-tab="test">试听</button>
+    <button class="tab-btn" data-tab="advanced">高级</button>
+  </nav>
+
+  <main>
+    <section class="tab-panel active" id="tab-overview">
+      <div class="grid cards" id="overview-cards"></div>
+      <div class="grid cols-2" style="margin-top:16px">
+        <div class="card">
+          <h2><span class="ico">🧭</span>尝试顺序</h2>
+          <p class="sub">按顺序尝试，第一个成功的生效；未配置的服务商自动跳过。</p>
+          <div class="chips" id="overview-order"></div>
+        </div>
+        <div class="card">
+          <h2><span class="ico">⚙️</span>快捷开关</h2>
+          <div class="row" style="margin-top:10px">
+            <label class="switch"><input type="checkbox" id="quick-enabled"><span class="track"></span><span>启用插件</span></label>
+            <label class="switch"><input type="checkbox" id="quick-auto"><span class="track"></span><span>自动朗读</span></label>
+            <label class="switch"><input type="checkbox" id="quick-web"><span class="track"></span><span>WebUI 喇叭</span></label>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <button class="btn" id="quick-check">检查 GPT-SoVITS</button>
+            <button class="btn ghost" data-goto="test">去试听 →</button>
+          </div>
+          <div class="status-line" id="quick-check-status"><span class="dot"></span><span>尚未检查</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-providers">
+      <div class="card" style="margin-bottom:16px">
+        <div class="row between">
+          <div>
+            <h2><span class="ico">🔀</span>尝试顺序</h2>
+            <p class="sub">拖动太麻烦？用箭头调整即可，保存后立即生效。</p>
+          </div>
+          <button class="btn primary" id="save-order">保存顺序</button>
+        </div>
+        <div class="order-list" id="order-list" style="margin-top:14px"></div>
+        <div class="row" style="margin-top:12px">
+          <select id="order-add" style="max-width:240px"></select>
+          <button class="btn" id="order-add-btn">加入顺序</button>
+        </div>
+      </div>
+      <div class="grid" id="provider-cards"></div>
+    </section>
+
+    <section class="tab-panel" id="tab-stepfun">
+      <div class="grid cols-2" style="margin-bottom:16px">
+        <div class="card">
+          <h2><span class="ico">🎭</span>当前音色</h2>
+          <p class="sub">聊天、自动朗读与 WebUI 喇叭都会用这里的音色（<code>providers.stepfun.voice</code>）。官方音色与复刻音色都在同一个下拉里。</p>
+          <div class="row" style="margin-top:14px">
+            <select id="sf-voice" style="flex:1;min-width:180px"></select>
+            <button class="btn" id="sf-audition">试听</button>
+            <button class="btn primary" id="sf-apply">设为当前</button>
+          </div>
+          <div class="status-line" id="sf-status"><span class="dot"></span><span>尚未读取音色列表</span></div>
+          <div class="hint" id="sf-meta" style="margin-top:8px"></div>
+        </div>
+        <div class="card">
+          <h2><span class="ico">🔎</span>搜索与刷新</h2>
+          <p class="sub">官方音色来自 <code>/audio/system_voices</code>，复刻音色来自 <code>/audio/voices</code>；列表缓存 6 小时，改动后点刷新。</p>
+          <div class="row" style="margin-top:14px">
+            <input type="text" id="sf-query" placeholder="按名字 / 描述 / id 筛选" style="flex:1;min-width:160px">
+            <button class="btn" id="sf-refresh">刷新列表</button>
+          </div>
+          <div class="hint" id="sf-count" style="margin-top:8px"></div>
+          <div class="voice-list" id="sf-voices"><p class="hint">还没有读取音色。</p></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span class="ico">🧬</span>线上音色克隆</h2>
+        <p class="sub">录一段 5~18 秒、安静环境下的说话声（或上传 mp3/wav）。先试听，满意再保存；参考音频会经 ffmpeg 转成 24 kHz 单声道后再上传。</p>
+        <div class="grid cols-2" style="margin-top:16px">
+          <div class="field">
+            <label>音色名称</label>
+            <input type="text" id="sf-clone-name" placeholder="例如：千雪 · 本音">
+          </div>
+          <div class="field">
+            <label>参考文本（可选）</label>
+            <input type="text" id="sf-clone-text" placeholder="这段录音说的话，填了复刻更准">
+          </div>
+          <div class="field wide">
+            <label>试听文本（最多 50 字）</label>
+            <input type="text" id="sf-sample-text" maxlength="50" value="今天也辛苦了，要不要一起坐下歇一会儿？">
+          </div>
+          <div class="field wide">
+            <label>参考音频</label>
+            <div class="row">
+              <button class="btn" id="sf-record">开始录音</button>
+              <label class="btn ghost" style="position:relative;overflow:hidden">上传音频
+                <input type="file" id="sf-file" accept="audio/*" style="position:absolute;inset:0;opacity:0;cursor:pointer">
+              </label>
+              <span class="hint" id="sf-audio-hint">还没有参考音频</span>
+            </div>
+            <div class="help">录音会在 17 秒自动停止；超过 18 秒的音频会被截断而不是报错。</div>
+          </div>
+          <div class="field wide">
+            <div class="row">
+              <button class="btn" id="sf-preview">试听克隆效果</button>
+              <button class="btn primary" id="sf-save">保存音色</button>
+              <span class="hint" id="sf-clone-hint"></span>
+            </div>
+          </div>
+        </div>
+        <audio id="sf-player" controls style="display:none"></audio>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-sovits">
+      <div class="card">
+        <h2><span class="ico">🧬</span>GPT-SoVITS 控制台</h2>
+        <p class="sub">这里直接对接 GPT-SoVITS 自带的 <code>api_v2.py</code>（默认 <code>127.0.0.1:9880</code>）。它不兼容 OpenAI 协议，所以不要在 OpenAI 兼容服务里填它。</p>
+        <div class="grid cols-2" style="margin-top:16px">
+          <div class="field wide">
+            <label>服务地址</label>
+            <div class="row">
+              <input type="text" id="sv-base" placeholder="http://127.0.0.1:9880" style="flex:1">
+              <button class="btn" id="sv-save-base">保存</button>
+              <button class="btn primary" id="sv-check">检查连接</button>
+            </div>
+            <div class="status-line" id="sv-status"><span class="dot"></span><span>尚未检查</span></div>
+          </div>
+          <div class="field wide">
+            <label>GPT 权重（.ckpt）</label>
+            <div class="row">
+              <input type="text" id="sv-gpt-weights" placeholder="GPT_weights_v2/xxx.ckpt" style="flex:1">
+              <button class="btn" id="sv-apply-gpt">应用</button>
+            </div>
+          </div>
+          <div class="field wide">
+            <label>SoVITS 权重（.pth）</label>
+            <div class="row">
+              <input type="text" id="sv-sovits-weights" placeholder="SoVITS_weights_v2/xxx.pth" style="flex:1">
+              <button class="btn" id="sv-apply-sovits">应用</button>
+            </div>
+          </div>
+          <div class="field wide">
+            <label>参考音频（服务器上的路径）</label>
+            <div class="row">
+              <input type="text" id="sv-ref" placeholder="ref_audio/xxx.wav" style="flex:1">
+              <button class="btn" id="sv-set-ref">设为服务端参考</button>
+              <button class="btn" id="sv-save-ref">保存到配置</button>
+            </div>
+            <div class="hint">「保存到配置」决定每次合成用哪段参考音频；「设为服务端参考」只是立刻切换当前会话。</div>
+          </div>
+          <div class="field wide">
+            <label>参考音频台词（prompt_text）</label>
+            <textarea id="sv-prompt-text" rows="2" placeholder="参考音频里说的那句话"></textarea>
+          </div>
+          <div class="field">
+            <label>参考音频语言</label>
+            <select id="sv-prompt-lang">
+              <option value="zh">中文</option><option value="ja">日语</option>
+              <option value="en">英语</option><option value="ko">韩语</option>
+              <option value="yue">粤语</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>合成语言</label>
+            <select id="sv-text-lang">
+              <option value="auto">自动</option><option value="zh">中文</option>
+              <option value="ja">日语</option><option value="en">英语</option>
+              <option value="ko">韩语</option><option value="yue">粤语</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>语速</label>
+            <input type="number" id="sv-speed" min="0.5" max="2" step="0.05">
+          </div>
+          <div class="field">
+            <label>流式模式</label>
+            <select id="sv-streaming">
+              <option value="0">关闭（质量最好）</option>
+              <option value="1">1 · 质量优先</option>
+              <option value="2">2 · 均衡</option>
+              <option value="3">3 · 最快</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>top_k</label><input type="number" id="sv-topk" min="1" max="100">
+          </div>
+          <div class="field">
+            <label>top_p</label><input type="number" id="sv-topp" min="0" max="1" step="0.05">
+          </div>
+          <div class="field">
+            <label>temperature</label><input type="number" id="sv-temp" min="0" max="2" step="0.05">
+          </div>
+          <div class="field">
+            <label>超时（秒）</label><input type="number" id="sv-timeout" min="10" max="600" step="10">
+          </div>
+          <div class="field wide">
+            <div class="row">
+              <button class="btn primary" id="sv-save-all">保存 GPT-SoVITS 配置</button>
+              <span class="hint">保存后插件会在下次合成时按新配置执行。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <h2><span class="ico">📂</span>扫描本机 GPT-SoVITS 目录</h2>
+        <p class="sub">在跑 GPT-SoVITS 的那台机器上填仓库根目录，列出可选的模型与参考音频。路径会以相对路径返回（服务端通常在该目录下启动）。</p>
+        <div class="row" style="margin-top:12px">
+          <input type="text" id="scan-dir" placeholder="/home/me/GPT-SoVITS" style="flex:1">
+          <button class="btn" id="scan-btn">扫描</button>
+        </div>
+        <div class="grid cols-3" style="margin-top:14px">
+          <div><div class="hint">GPT 权重</div><div class="list" id="scan-gpt"><p class="hint">扫描后显示…</p></div></div>
+          <div><div class="hint">SoVITS 权重</div><div class="list" id="scan-sovits"><p class="hint">扫描后显示…</p></div></div>
+          <div><div class="hint">参考音频</div><div class="list" id="scan-refs"><p class="hint">扫描后显示…</p></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-test">
+      <div class="card">
+        <h2><span class="ico">🎧</span>试听</h2>
+        <p class="sub">直接用当前保存的配置合成一句话；绕开 LLM 改写，方便快速调音色与参数。</p>
+        <div class="grid cols-2" style="margin-top:16px">
+          <div class="field">
+            <label>服务商</label>
+            <select id="test-provider"></select>
+          </div>
+          <div class="field">
+            <label>快捷示例</label>
+            <div class="row">
+              <button class="btn mini-btn" data-sample="ja">日语</button>
+              <button class="btn mini-btn" data-sample="zh">中文</button>
+              <button class="btn mini-btn" data-sample="en">英语</button>
+            </div>
+          </div>
+          <div class="field wide">
+            <label>文字</label>
+            <textarea id="test-text" rows="4">こんにちは、千雪だよ。今日もいい天気だね。</textarea>
+          </div>
+          <div class="field wide">
+            <div class="row">
+              <button class="btn primary" id="test-btn">合成试听</button>
+              <span class="hint" id="test-hint">合成可能需要几秒到几十秒，取决于服务端。</span>
+            </div>
+          </div>
+        </div>
+        <div class="audio-card" id="audio-card">
+          <div class="row between">
+            <strong id="audio-title">试听结果</strong>
+            <span class="hint" id="audio-meta"></span>
+          </div>
+          <audio id="audio-player" controls></audio>
+        </div>
+        <div class="divider"></div>
+        <h2><span class="ico">🕘</span>本次会话历史</h2>
+        <div class="history" id="test-history"><p class="hint">还没有试听记录。</p></div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-advanced">
+      <div class="card">
+        <h2><span class="ico">🧾</span>配置文件（YAML）</h2>
+        <p class="sub">直接编辑 <code>plugins/config/tts/config.yaml</code>。保存前会做语法校验，并自动备份一份 <code>.bak-N</code>。</p>
+        <p class="hint">面板默认只监听 127.0.0.1；如果改成 0.0.0.0，请自行加反向代理鉴权 —— 这里能看到明文 API Key。</p>
+        <div class="row" style="margin:12px 0">
+          <button class="btn primary" id="raw-save">保存源码</button>
+          <button class="btn" id="raw-reload">重新载入</button>
+          <span class="hint" id="raw-path"></span>
+        </div>
+        <textarea id="raw-text" class="mono" rows="26" spellcheck="false"></textarea>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const KNOWN = ["deepseek", "stepfun", "gpt_sovits", "openai", "openai_compatible", "local"];
+  const META = {
+    deepseek: { name: "DeepSeek 原生 TTS", icon: "🐋", note: "POST /v1/tools/tts，语种自动识别" },
+    stepfun: { name: "StepFun", icon: "🎭", note: "POST /audio/speech，支持语气指令与音色克隆" },
+    gpt_sovits: { name: "GPT-SoVITS", icon: "🧬", note: "api_v2.py 的 POST /tts，需要参考音频" },
+    openai: { name: "OpenAI", icon: "🌐", note: "POST /v1/audio/speech" },
+    openai_compatible: { name: "OpenAI 兼容", icon: "🔌", note: "任何实现 /v1/audio/speech 的服务" },
+    local: { name: "本地服务 / 命令", icon: "💻", note: "OpenAI 兼容本地服务，或命令行模板" }
+  };
+
+  const LANGS = { zh: "中文", ja: "日语", en: "英语", ko: "韩语", yue: "粤语" };
+
+  const FIELDS = {
+    deepseek: [
+      f("base_url", "Base URL", "text"),
+      f("api_key", "API Key", "password", { ph: "留空复用主模型 Key" }),
+      f("voice_id", "音色", "select", { options: { stella: "stella（女声）", tide: "tide（男声）" } }),
+      f("format", "返回格式", "select", { options: { wav: "wav", pcm: "pcm" } }),
+      f("transport", "传输方式", "select", { options: { http: "HTTP 流式收流", websocket: "WebSocket 流式合成" } }),
+      f("ws_chunk_chars", "WS 分句字数", "number", { min: 20, max: 500 }),
+      f("timeout", "超时（秒）", "number", { min: 5, max: 600 })
+    ],
+    stepfun: [
+      f("base_url", "Base URL", "text", { ph: "https://api.stepfun.com/v1" }),
+      f("api_key", "API Key", "password", { ph: "留空复用 StepFun 模型预设" }),
+      f("model", "模型", "text", { ph: "stepaudio-3-tts" }),
+      f("voice", "音色 ID", "text", { ph: "yuanqishaonv / 复刻音色 ID" }),
+      f("response_format", "返回格式", "select", { options: { mp3: "mp3", wav: "wav", ogg: "ogg", flac: "flac" } }),
+      f("sample_rate", "采样率", "number", { min: 8000, max: 48000, step: 1000 }),
+      f("speed", "语速", "number", { min: 0.5, max: 2, step: 0.05 }),
+      f("volume", "音量", "number", { min: 0, max: 2, step: 0.05 }),
+      f("instruction", "语气指导", "textarea", { wide: true, rows: 2, ph: "用温柔、轻快的少女语气朗读……" }),
+      f("clone_model", "克隆模型", "text", { ph: "step-tts-2" }),
+      f("timeout", "超时（秒）", "number", { min: 5, max: 600 })
+    ],
+    gpt_sovits: [
+      f("base_url", "服务地址", "text", { ph: "http://127.0.0.1:9880" }),
+      f("ref_audio_path", "参考音频路径", "text", { wide: true, ph: "服务器上的 ref.wav" }),
+      f("prompt_text", "参考音频台词", "textarea", { wide: true, rows: 2 }),
+      f("prompt_lang", "参考音频语言", "select", { options: LANGS }),
+      f("text_lang", "合成语言", "select", { options: { auto: "自动", ...LANGS } }),
+      f("text_split_method", "分句方式", "select", { options: { cut0: "cut0", cut1: "cut1", cut2: "cut2", cut3: "cut3", cut4: "cut4", cut5: "cut5（推荐）" } }),
+      f("streaming_mode", "流式模式", "select", { options: { 0: "关闭", 1: "1 · 质量", 2: "2 · 均衡", 3: "3 · 最快" } }),
+      f("speed_factor", "语速", "number", { min: 0.5, max: 2, step: 0.05 }),
+      f("timeout", "超时（秒）", "number", { min: 10, max: 600, step: 10 })
+    ],
+    openai: [
+      f("base_url", "Base URL", "text"),
+      f("api_key", "API Key", "password"),
+      f("model", "模型", "text", { ph: "gpt-4o-mini-tts" }),
+      f("voice", "音色", "text", { ph: "alloy / nova / shimmer" }),
+      f("response_format", "返回格式", "select", { options: { wav: "wav", mp3: "mp3", opus: "opus", flac: "flac" } }),
+      f("speed", "语速", "number", { min: 0.25, max: 4, step: 0.05 }),
+      f("instructions", "风格指令", "text", { wide: true, ph: "仅 gpt-4o / gpt-4.1 系列支持" })
+    ],
+    openai_compatible: [
+      f("base_url", "Base URL", "text", { ph: "https://example.com/v1" }),
+      f("api_key", "API Key", "password"),
+      f("model", "模型", "text"),
+      f("voice", "音色", "text"),
+      f("response_format", "返回格式", "select", { options: { wav: "wav", mp3: "mp3" } }),
+      f("speed", "语速", "number", { min: 0.25, max: 4, step: 0.05 }),
+      f("extra", "额外请求字段（JSON）", "json", { wide: true, rows: 2 })
+    ],
+    local: [
+      f("base_url", "Base URL", "text", { ph: "http://127.0.0.1:8000/v1" }),
+      f("api_key", "API Key", "password"),
+      f("model", "模型", "text"),
+      f("voice", "音色", "text"),
+      f("timeout", "超时（秒）", "number", { min: 5, max: 600 }),
+      f("command", "本地命令模板", "textarea", { wide: true, rows: 2, ph: "piper --model ja.onnx --output_file {output}" })
+    ]
+  };
+
+  function f(key, label, type, opts) {
+    return Object.assign({ key, label, type }, opts || {});
+  }
+
+  const state = {
+    config: null, overview: null, order: [], voices: null,
+    // StepFun voice library: catalogue, filter text and the pending reference clip.
+    stepfun: { voices: [], query: "", audio: "", seconds: 0, recording: false }
+  };
+
+  // ------------------------------------------------------------------ utils
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+
+  function esc(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function getPath(obj, path) {
+    let node = obj;
+    for (const part of String(path).split(".")) {
+      if (node == null || typeof node !== "object") return undefined;
+      node = node[part];
+    }
+    return node;
+  }
+  function fmtBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+    if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB";
+    return (n / 1024 / 1024 / 1024).toFixed(2) + " GB";
+  }
+  function toast(message, kind) {
+    const box = $("#toast");
+    box.textContent = message;
+    box.className = "toast show " + (kind || "");
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(() => { box.className = "toast"; }, 3200);
+  }
+  async function api(path, options) {
+    const response = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, options || {}));
+    let data = {};
+    try { data = await response.json(); } catch (_) { /* ignore */ }
+    if (!response.ok || data.success === false) {
+      throw new Error(data.error || data.detail || ("HTTP " + response.status));
+    }
+    return data;
+  }
+  function setStatusLine(el, kind, text) {
+    el.className = "status-line" + (kind ? " " + kind : "");
+    el.innerHTML = '<span class="dot"></span><span>' + esc(text) + "</span>";
+  }
+
+  // ------------------------------------------------------------------- tabs
+  function showTab(id) {
+    $$(".tab-btn").forEach(btn => btn.classList.toggle("active", btn.dataset.tab === id));
+    $$(".tab-panel").forEach(panel => panel.classList.toggle("active", panel.id === "tab-" + id));
+    if (id === "advanced") loadRaw();
+    if (id === "stepfun") loadStepfun(false);
+    if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
+  }
+  $("#tabs").addEventListener("click", event => {
+    const btn = event.target.closest(".tab-btn");
+    if (btn) showTab(btn.dataset.tab);
+  });
+  document.addEventListener("click", event => {
+    const goto = event.target.closest("[data-goto]");
+    if (goto) showTab(goto.dataset.goto);
+  });
+
+  // ----------------------------------------------------------------- theme
+  const THEME_KEY = "chiyuki-tts-panel-theme";
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem(THEME_KEY, theme);
+  }
+  applyTheme(localStorage.getItem(THEME_KEY) || "auto");
+  $("#theme-btn").addEventListener("click", () => {
+    const order = ["auto", "light", "dark"];
+    const now = document.documentElement.dataset.theme || "auto";
+    applyTheme(order[(order.indexOf(now) + 1) % order.length]);
+  });
+
+  // --------------------------------------------------------------- providers
+  function badgeFor(row) {
+    if (!row) return "";
+    if (!row.enabled) return '<span class="badge">已停用</span>';
+    if (row.usable) return '<span class="badge ok">可用</span>';
+    if (row.name === "gpt_sovits" && !row.ready) return '<span class="badge warn">缺少参考音频</span>';
+    return '<span class="badge warn">待配置</span>';
+  }
+
+  function fieldHtml(def, value, path) {
+    const wide = def.wide ? " wide" : "";
+    const hint = def.help ? '<div class="help">' + esc(def.help) + "</div>" : "";
+    const id = "f-" + path.replace(/\./g, "-");
+    const orig = ' data-orig="' + esc(JSON.stringify(value === undefined ? null : value)) + '"';
+    if (def.type === "select") {
+      const options = Object.entries(def.options || {}).map(([k, label]) =>
+        '<option value="' + esc(k) + '"' + (String(value) === String(k) ? " selected" : "") + ">" + esc(label) + "</option>"
+      ).join("");
+      return '<div class="field' + wide + '"><label for="' + id + '">' + esc(def.label) + "</label>" +
+        '<select id="' + id + '" data-path="' + path + '" data-type="select"' + orig + ">" + options + "</select>" + hint + "</div>";
+    }
+    if (def.type === "textarea" || def.type === "json") {
+      const text = def.type === "json" ? JSON.stringify(value || {}, null, 2) : (value == null ? "" : value);
+      return '<div class="field' + wide + '"><label for="' + id + '">' + esc(def.label) + "</label>" +
+        '<textarea id="' + id + '" rows="' + (def.rows || 3) + '" data-path="' + path + '" data-type="' + def.type + '"' + orig +
+        (def.ph ? ' placeholder="' + esc(def.ph) + '"' : "") + ">" + esc(text) + "</textarea>" + hint + "</div>";
+    }
+    if (def.type === "number") {
+      return '<div class="field' + wide + '"><label for="' + id + '">' + esc(def.label) + "</label>" +
+        '<input type="number" id="' + id + '" data-path="' + path + '" data-type="number"' + orig +
+        ' value="' + esc(value == null ? "" : value) + '"' +
+        (def.min != null ? ' min="' + def.min + '"' : "") + (def.max != null ? ' max="' + def.max + '"' : "") +
+        (def.step != null ? ' step="' + def.step + '"' : "") + ">" + hint + "</div>";
+    }
+    return '<div class="field' + wide + '"><label for="' + id + '">' + esc(def.label) + "</label>" +
+      '<input type="' + (def.type === "password" ? "password" : "text") + '" id="' + id + '" data-path="' + path +
+      '" data-type="text"' + orig + ' value="' + esc(value == null ? "" : value) + '"' +
+      (def.ph ? ' placeholder="' + esc(def.ph) + '"' : "") + ">" + hint + "</div>";
+  }
+
+  function renderProviders() {
+    const cfg = state.config || {};
+    const container = $("#provider-cards");
+    container.innerHTML = KNOWN.map(name => {
+      const row = (state.overview && state.overview.providers || []).find(item => item.name === name);
+      const meta = META[name] || { name, icon: "🔧", note: "" };
+      const enabled = getPath(cfg, "providers." + name + ".enabled");
+      const fields = (FIELDS[name] || []).map(def => {
+        const path = "providers." + name + "." + def.key;
+        const value = getPath(cfg, path);
+        return fieldHtml(def, value, path);
+      }).join("");
+      const head = '<div class="card-head"><div class="title"><span style="font-size:19px">' + meta.icon + "</span>" +
+        "<div><h3>" + esc(meta.name) + "</h3><div class=\"hint\">" + esc(meta.note) + "</div></div>" +
+        badgeFor(row) + '</div><label class="switch"><input type="checkbox" data-type="switch" data-path="providers.' + name +
+        '.enabled" data-orig="' + (enabled ? "true" : "false") + '"' + (enabled ? " checked" : "") +
+        '><span class="track"></span><span></span></label></div>';
+      return '<article class="card provider-card" data-provider="' + name + '">' + head +
+        '<div class="grid cols-2">' + fields + "</div>" +
+        '<div class="card-foot"><span class="hint">' + (name === "gpt_sovits" ? '高级参数在「GPT-SoVITS」页。' : "只保存这个服务商的字段。") +
+        '</span><span class="spacer"></span><button class="btn primary" data-save-provider="' + name + '">保存</button></div></article>';
+    }).join("");
+  }
+
+  function onProviderClick(event) {
+    const button = event.target.closest("[data-save-provider]");
+    if (!button) return;
+    const card = button.closest("[data-provider]");
+    saveCard(card);
+  }
+
+  function collectUpdates(card) {
+    const updates = {};
+    $$("[data-path]", card).forEach(input => {
+      let value;
+      if (input.dataset.type === "switch") value = input.checked;
+      else if (input.dataset.type === "number") value = input.value === "" ? 0 : Number(input.value);
+      else if (input.dataset.type === "json") {
+        try { value = JSON.parse(input.value || "{}"); }
+        catch (err) { throw new Error("JSON 格式错误：" + input.dataset.path); }
+      } else if (input.dataset.type === "select" && ["streaming_mode"].includes(lastPart(input.dataset.path))) {
+        value = Number(input.value);
+      } else value = input.value;
+      const orig = input.dataset.orig;
+      if (orig !== undefined && JSON.stringify(value) === orig) return;
+      if (orig === undefined && (value === "" || value === false)) return;
+      updates[input.dataset.path] = value;
+    });
+    return updates;
+  }
+  function lastPart(path) { const parts = String(path).split("."); return parts[parts.length - 1]; }
+
+  async function saveCard(card) {
+    try {
+      const updates = collectUpdates(card);
+      if (!Object.keys(updates).length) { toast("没有改动", ""); return; }
+      await saveUpdates(updates);
+      toast("已保存 " + Object.keys(updates).length + " 项", "ok");
+    } catch (err) { toast(err.message, "bad"); }
+  }
+
+  async function saveUpdates(updates) {
+    const data = await api("/api/config", { method: "POST", body: JSON.stringify({ updates }) });
+    state.config = data.config;
+    if (Object.keys(updates).some(key => key.indexOf("providers.gpt_sovits") === 0)) {
+      fillSovitsConsole();
+    }
+    await refreshOverview();
+    return data;
+  }
+
+  // ------------------------------------------------------------------- order
+  function renderOrder() {
+    const list = $("#order-list");
+    list.innerHTML = state.order.map((name, index) => {
+      const meta = META[name] || { name, icon: "🔧" };
+      return '<div class="order-item" data-name="' + esc(name) + '">' +
+        '<span class="idx">' + (index + 1) + "</span>" +
+        '<span style="font-size:16px">' + meta.icon + "</span>" +
+        '<span class="name">' + esc(meta.name || name) + "</span>" +
+        '<button class="btn mini" data-move="-1" title="上移">↑</button>' +
+        '<button class="btn mini" data-move="1" title="下移">↓</button>' +
+        '<button class="btn mini danger" data-remove="1" title="移除">✕</button></div>';
+    }).join("") || '<p class="hint">顺序为空：插件会使用默认顺序。</p>';
+    const select = $("#order-add");
+    const remaining = KNOWN.concat(Object.keys((state.config || {}).providers || {}).filter(n => n !== "order"))
+      .filter((name, index, all) => all.indexOf(name) === index && !state.order.includes(name));
+    select.innerHTML = remaining.map(name => '<option value="' + esc(name) + '">' + esc((META[name] || {}).name || name) + "</option>").join("");
+  }
+
+  $("#order-list").addEventListener("click", event => {
+    const item = event.target.closest(".order-item");
+    if (!item) return;
+    const index = state.order.indexOf(item.dataset.name);
+    if (event.target.dataset.move) {
+      const next = index + Number(event.target.dataset.move);
+      if (next >= 0 && next < state.order.length) {
+        const copy = state.order.slice();
+        [copy[index], copy[next]] = [copy[next], copy[index]];
+        state.order = copy;
+        renderOrder();
+      }
+    } else if (event.target.dataset.remove) {
+      state.order = state.order.filter(name => name !== item.dataset.name);
+      renderOrder();
+    }
+  });
+  $("#order-add-btn").addEventListener("click", () => {
+    const name = $("#order-add").value;
+    if (name && !state.order.includes(name)) {
+      state.order.push(name);
+      renderOrder();
+    }
+  });
+  $("#save-order").addEventListener("click", async () => {
+    try {
+      await saveUpdates({ "providers.order": state.order.slice() });
+      toast("尝试顺序已保存", "ok");
+    } catch (err) { toast(err.message, "bad"); }
+  });
+
+  // ---------------------------------------------------------------- overview
+  function renderOverview() {
+    const data = state.overview || {};
+    const cards = [
+      ["插件状态", data.enabled ? "已启用" : "已停用", data.enabled ? "on" : "off"],
+      ["尝试顺序", (data.order || []).length ? data.order.map(n => (META[n] || {}).name || n).join(" → ") : "默认", ""],
+      ["可用服务商", String((data.providers || []).filter(p => p.usable && p.enabled).length) + " 个", ""],
+      ["StepFun 音色", (data.stepfun && data.stepfun.ready)
+        ? ((data.stepfun.voice || "默认音色") + " · " + (data.stepfun.model || ""))
+        : "未配置", (data.stepfun && data.stepfun.ready) ? "on" : "off"],
+      ["缓存", (data.cache || {}).files + " 个 · " + fmtBytes((data.cache || {}).bytes), ""],
+      ["面板地址", data.panel ? data.panel.url : "", "small"],
+      ["数据目录", data.data_dir || "—", "small"]
+    ];
+    $("#overview-cards").innerHTML = cards.map(([label, value, kind]) =>
+      '<div class="card stat"><span class="label">' + esc(label) + '</span><span class="value ' +
+      (kind === "small" ? "small" : "") + (kind === "on" ? " ok" : "") + '">' + esc(value) + "</span></div>"
+    ).join("");
+    $("#overview-order").innerHTML = (data.order || []).map(name => {
+      const row = (data.providers || []).find(p => p.name === name) || {};
+      const cls = row.enabled === false ? "" : (row.usable ? "ok" : "bad");
+      return '<span class="chip ' + cls + '">' + esc((META[name] || {}).name || name) + "</span>";
+    }).join("") || '<span class="chip">使用默认顺序</span>';
+    $("#quick-enabled").checked = !!data.enabled;
+    $("#quick-auto").checked = !!data.auto;
+    $("#quick-web").checked = !!data.web_button;
+  }
+
+  $("#quick-enabled").addEventListener("change", () => quickSave("enabled", $("#quick-enabled").checked));
+  $("#quick-auto").addEventListener("change", () => quickSave("trigger.auto", $("#quick-auto").checked));
+  $("#quick-web").addEventListener("change", () => quickSave("web.button", $("#quick-web").checked));
+  async function quickSave(path, value) {
+    try { await saveUpdates({ [path]: value }); toast("已保存", "ok"); }
+    catch (err) { toast(err.message, "bad"); }
+  }
+  $("#quick-check").addEventListener("click", async () => {
+    const status = $("#quick-check-status");
+    setStatusLine(status, "", "检查中…");
+    try {
+      const data = await api("/api/check", { method: "POST", body: JSON.stringify({}) });
+      setStatusLine(status, data.success ? "ok" : "bad",
+        data.success ? ("连接正常 · " + data.ms + "ms") : (data.message || "连接失败"));
+    } catch (err) { setStatusLine(status, "bad", err.message); }
+  });
+
+  // ------------------------------------------------------------- gpt-sovits
+  function fillSovitsConsole() {
+    const cfg = state.config || {};
+    const g = getPath(cfg, "providers.gpt_sovits") || {};
+    $("#sv-base").value = g.base_url || "";
+    $("#sv-gpt-weights").value = g.gpt_weights || "";
+    $("#sv-sovits-weights").value = g.sovits_weights || "";
+    $("#sv-ref").value = g.ref_audio_path || "";
+    $("#sv-prompt-text").value = g.prompt_text || "";
+    $("#sv-prompt-lang").value = g.prompt_lang || "zh";
+    $("#sv-text-lang").value = g.text_lang || "auto";
+    $("#sv-speed").value = g.speed_factor != null ? g.speed_factor : 1;
+    $("#sv-streaming").value = String(g.streaming_mode != null ? g.streaming_mode : 0);
+    $("#sv-topk").value = g.top_k != null ? g.top_k : 15;
+    $("#sv-topp").value = g.top_p != null ? g.top_p : 1;
+    $("#sv-temp").value = g.temperature != null ? g.temperature : 1;
+    $("#sv-timeout").value = g.timeout != null ? g.timeout : 180;
+  }
+
+  $("#sv-save-base").addEventListener("click", async () => {
+    try {
+      await saveUpdates({ "providers.gpt_sovits.base_url": $("#sv-base").value.trim() });
+      toast("服务地址已保存", "ok");
+    } catch (err) { toast(err.message, "bad"); }
+  });
+
+  $("#sv-save-all").addEventListener("click", async () => {
+    const updates = {
+      "providers.gpt_sovits.ref_audio_path": $("#sv-ref").value.trim(),
+      "providers.gpt_sovits.prompt_text": $("#sv-prompt-text").value,
+      "providers.gpt_sovits.prompt_lang": $("#sv-prompt-lang").value,
+      "providers.gpt_sovits.text_lang": $("#sv-text-lang").value,
+      "providers.gpt_sovits.speed_factor": Number($("#sv-speed").value || 1),
+      "providers.gpt_sovits.streaming_mode": Number($("#sv-streaming").value || 0),
+      "providers.gpt_sovits.top_k": Number($("#sv-topk").value || 15),
+      "providers.gpt_sovits.top_p": Number($("#sv-topp").value || 1),
+      "providers.gpt_sovits.temperature": Number($("#sv-temp").value || 1),
+      "providers.gpt_sovits.timeout": Number($("#sv-timeout").value || 180)
+    };
+    try {
+      await saveUpdates(updates);
+      toast("GPT-SoVITS 配置已保存", "ok");
+    } catch (err) { toast(err.message, "bad"); }
+  });
+
+  $("#sv-check").addEventListener("click", async () => {
+    const status = $("#sv-status");
+    setStatusLine(status, "", "检查中…");
+    try {
+      const data = await api("/api/check", { method: "POST", body: JSON.stringify({ base_url: $("#sv-base").value.trim() }) });
+      setStatusLine(status, data.success ? "ok" : "bad",
+        data.success ? ("连接成功 · HTTP " + data.status + " · " + data.ms + "ms") : ("失败：" + (data.message || data.status)));
+    } catch (err) { setStatusLine(status, "bad", err.message); }
+  });
+
+  async function applyWeight(kind, input) {
+    const path = input.value.trim();
+    if (!path) { toast("先填写权重路径", "bad"); return; }
+    try {
+      const data = await api("/api/gpt_sovits/weights", {
+        method: "POST",
+        body: JSON.stringify({ kind, path, base_url: $("#sv-base").value.trim() })
+      });
+      toast(data.success ? ("已切换：" + path) : ("失败：" + data.message), data.success ? "ok" : "bad");
+      if (data.success) { state.config = (await api("/api/config")).config; fillSovitsConsole(); }
+    } catch (err) { toast(err.message, "bad"); }
+  }
+  $("#sv-apply-gpt").addEventListener("click", () => applyWeight("gpt", $("#sv-gpt-weights")));
+  $("#sv-apply-sovits").addEventListener("click", () => applyWeight("sovits", $("#sv-sovits-weights")));
+
+  $("#sv-set-ref").addEventListener("click", async () => {
+    try {
+      const data = await api("/api/gpt_sovits/ref_audio", {
+        method: "POST",
+        body: JSON.stringify({ path: $("#sv-ref").value.trim(), base_url: $("#sv-base").value.trim() })
+      });
+      toast(data.success ? "服务端参考音频已设置" : ("失败：" + data.message), data.success ? "ok" : "bad");
+    } catch (err) { toast(err.message, "bad"); }
+  });
+  $("#sv-save-ref").addEventListener("click", async () => {
+    try {
+      await saveUpdates({ "providers.gpt_sovits.ref_audio_path": $("#sv-ref").value.trim() });
+      toast("参考音频已写入配置", "ok");
+    } catch (err) { toast(err.message, "bad"); }
+  });
+
+  $("#scan-btn").addEventListener("click", async () => {
+    const dir = $("#scan-dir").value.trim();
+    if (!dir) { toast("请填写目录", "bad"); return; }
+    try {
+      const data = await api("/api/voices?dir=" + encodeURIComponent(dir));
+      renderVoiceList("#scan-gpt", data.gpt, path => { $("#sv-gpt-weights").value = path; });
+      renderVoiceList("#scan-sovits", data.sovits, path => { $("#sv-sovits-weights").value = path; });
+      renderVoiceList("#scan-refs", data.refs, path => { $("#sv-ref").value = path; });
+      toast("扫描完成", "ok");
+    } catch (err) { toast(err.message, "bad"); }
+  });
+  function renderVoiceList(selector, items, onPick) {
+    const box = $(selector);
+    box.innerHTML = "";
+    (items || []).forEach(path => {
+      const button = document.createElement("button");
+      button.className = "item";
+      button.textContent = path;
+      button.addEventListener("click", () => { onPick(path); toast("已填入：" + path, "ok"); });
+      box.appendChild(button);
+    });
+    if (!items || !items.length) box.innerHTML = '<p class="hint">没有找到文件。</p>';
+  }
+
+  // ----------------------------------------------------------------- stepfun
+  // Official + cloned voices, and the two-step clone flow.  Everything goes
+  // through /api/stepfun/*; auditioning reuses the shared /api/test endpoint
+  // with a voice override so a system voice never needs its own route.
+  function stepfunBlock() { return getPath(state.config || {}, "providers.stepfun") || {}; }
+
+  async function loadStepfun(refresh) {
+    const status = $("#sf-status");
+    setStatusLine(status, "", refresh ? "刷新中…" : "读取中…");
+    $("#sf-meta").textContent = "";
+    try {
+      const data = await api("/api/stepfun/voices" + (refresh ? "?refresh=1" : ""));
+      state.stepfun.voices = data.voices || [];
+      const current = String(stepfunBlock().voice || "");
+      if (data.available) {
+        setStatusLine(status, data.error ? "bad" : "ok", data.error ||
+          ("已连接 StepFun · 模型 " + (data.model || "—") + " · 克隆模型 " + (data.clone_model || "—")));
+        $("#sf-meta").textContent = "当前音色：" + (current || "未设置（使用服务默认音色）") +
+          " · 共 " + state.stepfun.voices.length + " 个音色，其中复刻 " +
+          state.stepfun.voices.filter(v => v.source === "cloned").length + " 个";
+      } else {
+        setStatusLine(status, "bad", data.error || "StepFun 不可用");
+      }
+      fillStepfunSelect(current);
+      renderStepfunVoices();
+    } catch (err) {
+      setStatusLine(status, "bad", err.message);
+    }
+  }
+
+  function fillStepfunSelect(current) {
+    const voices = state.stepfun.voices || [];
+    const select = $("#sf-voice");
+    const label = v => '<option value="' + esc(v.id) + '"' +
+      (String(v.id) === String(current) ? " selected" : "") + ">" + esc(v.name || v.id) + "</option>";
+    const cloned = voices.filter(v => v.source === "cloned");
+    const system = voices.filter(v => v.source !== "cloned");
+    let html = "";
+    if (!voices.some(v => String(v.id) === String(current))) {
+      html += '<option value="' + esc(current) + '" selected>' +
+        (current ? esc(current) + "（当前）" : "跟随配置（未设置）") + "</option>";
+    }
+    if (cloned.length) html += '<optgroup label="复刻音色">' + cloned.map(label).join("") + "</optgroup>";
+    if (system.length) html += '<optgroup label="官方音色">' + system.map(label).join("") + "</optgroup>";
+    select.innerHTML = html || '<option value="">（没有可用音色）</option>';
+  }
+
+  function renderStepfunVoices() {
+    const box = $("#sf-voices");
+    const current = String(stepfunBlock().voice || "");
+    const query = state.stepfun.query.trim().toLowerCase();
+    const list = (state.stepfun.voices || []).filter(v => !query ||
+      ((v.name || "") + " " + (v.id || "") + " " + (v.description || "") +
+        " " + (v.scene || "")).toLowerCase().includes(query));
+    $("#sf-count").textContent = list.length + " / " + (state.stepfun.voices || []).length + " 个音色";
+    if (!list.length) {
+      box.innerHTML = '<p class="hint">' +
+        (query ? "没有匹配的音色。" : "没有可显示的音色：检查 StepFun API Key / 网络，或点「刷新列表」。") + "</p>";
+      return;
+    }
+    box.innerHTML = list.map(v => {
+      const isCurrent = String(v.id) === String(current);
+      return '<div class="voice-item' + (isCurrent ? " current" : "") + '">' +
+        '<span style="font-size:16px">' + (v.source === "cloned" ? "🧬" : "🎙️") + "</span>" +
+        '<div class="grow"><div class="vname">' + esc(v.name || v.id) +
+        (isCurrent ? ' <span class="chip ok">当前</span>' : "") + "</div>" +
+        '<div class="vid">' + esc(v.id) + (v.scene ? " · " + esc(v.scene) : "") + "</div>" +
+        (v.description ? '<div class="vdesc">' + esc(v.description) + "</div>" : "") +
+        "</div>" +
+        '<button class="btn mini" data-sf-audition="' + esc(v.id) + '" title="试听这个音色">▶</button>' +
+        '<button class="btn mini" data-sf-pick="' + esc(v.id) + '" title="设为当前音色">✓</button>' +
+        "</div>";
+    }).join("");
+  }
+
+  function sfPlay(url) {
+    const player = $("#sf-player");
+    player.style.display = "block";
+    player.src = url;
+    player.play().catch(() => {});
+  }
+
+  async function auditionStepfunVoice(id) {
+    const text = String($("#sf-sample-text").value || "").trim() || "今天天气不错，我们去散步吧。";
+    const data = await api("/api/test", {
+      method: "POST",
+      body: JSON.stringify({ text, provider: "stepfun", overrides: { voice: String(id) } })
+    });
+    sfPlay(data.url);
+    toast("正在试听 " + id + " · " + data.ms + "ms", "ok");
+  }
+
+  async function pickStepfunVoice(id) {
+    const voice = (state.stepfun.voices || []).find(v => String(v.id) === String(id)) || { id };
+    await api("/api/stepfun/voice", { method: "POST", body: JSON.stringify({ voice: String(id) }) });
+    state.config = (await api("/api/config")).config;
+    renderProviders();
+    renderStepfunVoices();
+    fillStepfunSelect(String(id));
+    await refreshOverview();
+    toast("已设为当前音色：" + (voice.name || id), "ok");
+  }
+
+  $("#sf-voices").addEventListener("click", async event => {
+    const audition = event.target.closest("[data-sf-audition]");
+    const pick = event.target.closest("[data-sf-pick]");
+    try {
+      if (audition) await auditionStepfunVoice(audition.dataset.sfAudition);
+      else if (pick) await pickStepfunVoice(pick.dataset.sfPick);
+    } catch (err) { toast(err.message, "bad"); }
+  });
+
+  $("#sf-query").addEventListener("input", () => {
+    state.stepfun.query = $("#sf-query").value;
+    renderStepfunVoices();
+  });
+  $("#sf-refresh").addEventListener("click", () => loadStepfun(true));
+  $("#sf-audition").addEventListener("click", async () => {
+    try { await auditionStepfunVoice($("#sf-voice").value); }
+    catch (err) { toast(err.message, "bad"); }
+  });
+  $("#sf-apply").addEventListener("click", async () => {
+    const id = $("#sf-voice").value;
+    if (!id) { toast("先选一个音色", "bad"); return; }
+    try { await pickStepfunVoice(id); }
+    catch (err) { toast(err.message, "bad"); }
+  });
+
+  // Reference clip: record in the browser or upload a file, measured so the
+  // 5~18 s requirement is obvious before the request is sent.
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(reader.error || new Error("读取音频失败"));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function measureBlob(blob) {
+    return new Promise(resolve => {
+      const url = URL.createObjectURL(blob);
+      const el = new Audio();
+      const done = value => { URL.revokeObjectURL(url); resolve(Number.isFinite(value) ? value : 0); };
+      el.onloadedmetadata = () => done(el.duration);
+      el.onerror = () => done(0);
+      el.src = url;
+    });
+  }
+
+  async function setSfAudio(blob, label) {
+    if (blob.size > 9 * 1024 * 1024) { toast("音频太大了（建议 18 秒以内）", "bad"); return; }
+    const [dataUrl, seconds] = await Promise.all([blobToDataUrl(blob), measureBlob(blob)]);
+    state.stepfun.audio = dataUrl;
+    state.stepfun.seconds = seconds;
+    const hint = seconds && seconds < 4 ? "（有点短，建议 5~18 秒）" : "";
+    $("#sf-audio-hint").textContent = label + "：" +
+      (seconds ? seconds.toFixed(1) + " 秒" : (blob.size / 1024).toFixed(0) + " KB") + hint;
+  }
+
+  $("#sf-file").addEventListener("change", event => {
+    const file = event.target.files && event.target.files[0];
+    if (file) setSfAudio(file, "上传的音频");
+    event.target.value = "";
+  });
+
+  let sfRecorder = null, sfChunks = [], sfStream = null, sfTimer = 0, sfAutoStop = 0;
+
+  function stopSfRecord() {
+    window.clearInterval(sfTimer);
+    window.clearTimeout(sfAutoStop);
+    if (sfRecorder && sfRecorder.state !== "inactive") sfRecorder.stop();
+  }
+
+  $("#sf-record").addEventListener("click", async () => {
+    if (state.stepfun.recording) { stopSfRecord(); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast("这个浏览器不支持录音，请改用上传音频", "bad");
+      return;
+    }
+    try {
+      sfStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      sfChunks = [];
+      sfRecorder = new MediaRecorder(sfStream);
+      sfRecorder.ondataavailable = event => {
+        if (event.data && event.data.size) sfChunks.push(event.data);
+      };
+      sfRecorder.onstop = async () => {
+        const blob = new Blob(sfChunks, { type: (sfRecorder && sfRecorder.mimeType) || "audio/webm" });
+        if (sfStream) sfStream.getTracks().forEach(track => track.stop());
+        sfStream = null;
+        sfRecorder = null;
+        state.stepfun.recording = false;
+        $("#sf-record").textContent = "开始录音";
+        $("#sf-record").classList.remove("rec-live");
+        if (blob.size > 1000) await setSfAudio(blob, "录音");
+        else toast("没有录到声音，再试一次？", "bad");
+      };
+      sfRecorder.start();
+      state.stepfun.recording = true;
+      let seconds = 0;
+      $("#sf-record").textContent = "停止录音 · 0s";
+      $("#sf-record").classList.add("rec-live");
+      sfTimer = window.setInterval(() => {
+        seconds += 1;
+        $("#sf-record").textContent = "停止录音 · " + seconds + "s";
+      }, 1000);
+      sfAutoStop = window.setTimeout(stopSfRecord, 17000);
+      toast("正在录音，读一段自然的话吧");
+    } catch (err) { toast("无法打开麦克风：" + err.message, "bad"); }
+  });
+
+  $("#sf-preview").addEventListener("click", async () => {
+    if (!state.stepfun.audio) { toast("先录音或上传一段参考音频", "bad"); return; }
+    const button = $("#sf-preview");
+    button.disabled = true;
+    $("#sf-clone-hint").textContent = "处理中…";
+    try {
+      const data = await api("/api/stepfun/preview", {
+        method: "POST",
+        body: JSON.stringify({
+          audio: state.stepfun.audio,
+          text: $("#sf-clone-text").value.trim(),
+          sample_text: $("#sf-sample-text").value.trim()
+        })
+      });
+      sfPlay(data.url);
+      $("#sf-clone-hint").textContent = "参考音频 " + Number(data.duration || 0).toFixed(1) +
+        " 秒 · " + fmtBytes(data.bytes || 0);
+      toast("这是克隆出来的声音，听听像不像？", "ok");
+    } catch (err) {
+      $("#sf-clone-hint").textContent = "";
+      toast(err.message, "bad");
+    } finally { button.disabled = false; }
+  });
+
+  $("#sf-save").addEventListener("click", async () => {
+    if (!state.stepfun.audio) { toast("先录音或上传一段参考音频", "bad"); return; }
+    const name = $("#sf-clone-name").value.trim();
+    if (!name) { toast("给这个音色起个名字", "bad"); return; }
+    const button = $("#sf-save");
+    button.disabled = true;
+    $("#sf-clone-hint").textContent = "保存中…";
+    try {
+      const data = await api("/api/stepfun/clone", {
+        method: "POST",
+        body: JSON.stringify({
+          name, audio: state.stepfun.audio,
+          text: $("#sf-clone-text").value.trim()
+        })
+      });
+      const voice = data.voice || {};
+      state.stepfun.audio = "";
+      state.stepfun.seconds = 0;
+      $("#sf-audio-hint").textContent = "还没有参考音频";
+      $("#sf-clone-hint").textContent = "";
+      await loadStepfun(true);
+      if (voice.id) await pickStepfunVoice(voice.id);
+      toast(data.duplicated ? "这个音色之前已经创建过，已直接选用" : ("音色「" + (voice.name || voice.id) + "」已保存"), "ok");
+    } catch (err) {
+      $("#sf-clone-hint").textContent = "";
+      toast(err.message, "bad");
+    } finally { button.disabled = false; }
+  });
+
+  // -------------------------------------------------------------------- test
+  function fillTestSelect() {
+    const names = ["auto"].concat(KNOWN);
+    $("#test-provider").innerHTML = names.map(name =>
+      '<option value="' + name + '">' + (name === "auto" ? "自动（按顺序）" : ((META[name] || {}).name || name)) + "</option>"
+    ).join("");
+    $("#test-provider").value = state.testProvider || "gpt_sovits";
+  }
+  $("#test-provider").addEventListener("change", () => {
+    state.testProvider = $("#test-provider").value;
+  });
+  $$(".mini-btn").forEach(button => button.addEventListener("click", () => {
+    const samples = {
+      ja: "こんにちは、千雪だよ。今日もいい天気だね。",
+      zh: "你好呀，我是千雪。今天也一起加油吧。",
+      en: "Hello, this is Chiyuki. Let us have a good day together."
+    };
+    $("#test-text").value = samples[button.dataset.sample] || "";
+  }));
+
+  async function runTest() {
+    const text = $("#test-text").value.trim();
+    if (!text) { toast("请输入文字", "bad"); return; }
+    const button = $("#test-btn");
+    button.disabled = true;
+    $("#test-hint").textContent = "合成中…";
+    try {
+      const data = await api("/api/test", {
+        method: "POST",
+        body: JSON.stringify({ text, provider: $("#test-provider").value })
+      });
+      $("#audio-card").classList.add("show");
+      $("#audio-player").src = data.url;
+      $("#audio-player").play().catch(() => {});
+      $("#audio-meta").textContent = data.provider + " · " + data.ms + "ms · " + fmtBytes(data.bytes);
+      $("#audio-title").textContent = "试听结果";
+      addHistory({ text, provider: data.provider, ms: data.ms, bytes: data.bytes, url: data.url });
+      toast("合成完成", "ok");
+    } catch (err) { toast(err.message, "bad"); }
+    finally {
+      button.disabled = false;
+      $("#test-hint").textContent = "合成可能需要几秒到几十秒，取决于服务端。";
+    }
+  }
+  $("#test-btn").addEventListener("click", runTest);
+
+  function addHistory(item) {
+    const box = $("#test-history");
+    if (box.querySelector(".hint")) box.innerHTML = "";
+    const card = document.createElement("div");
+    card.className = "h-item";
+    card.innerHTML = '<div class="h-text">' + esc(item.text.slice(0, 120)) + "</div>" +
+      '<div class="h-meta"><span>' + esc(item.provider) + "</span><span>" + item.ms + "ms</span><span>" + fmtBytes(item.bytes) + "</span></div>";
+    const audio = document.createElement("audio");
+    audio.controls = true;
+    audio.src = item.url;
+    card.appendChild(audio);
+    box.prepend(card);
+  }
+
+  // --------------------------------------------------------------- advanced
+  async function loadRaw() {
+    try {
+      const data = await api("/api/raw");
+      $("#raw-text").value = data.text;
+      $("#raw-path").textContent = (state.overview || {}).config_path || "";
+    } catch (err) { toast(err.message, "bad"); }
+  }
+  $("#raw-reload").addEventListener("click", loadRaw);
+  $("#raw-save").addEventListener("click", async () => {
+    if (!confirm("覆盖写入配置源码？会先自动备份一份。")) return;
+    try {
+      const data = await api("/api/raw", { method: "POST", body: JSON.stringify({ text: $("#raw-text").value }) });
+      toast(data.backup ? ("已保存，备份：" + data.backup.split("/").pop()) : "已保存", "ok");
+      await refreshConfig();
+    } catch (err) { toast(err.message, "bad"); }
+  });
+
+  // ------------------------------------------------------------------ boot
+  async function refreshOverview() {
+    const data = await api("/api/overview");
+    state.overview = data;
+    renderOverview();
+    renderProviders();
+    renderOrder();
+  }
+  async function refreshConfig() {
+    const data = await api("/api/config");
+    state.config = data.config;
+    state.order = ((data.config.providers || {}).order || []).slice();
+    renderProviders();
+    renderOrder();
+    fillSovitsConsole();
+  }
+  async function refreshAll() {
+    await refreshConfig();
+    await refreshOverview();
+    const pill = $("#status-pill");
+    pill.className = "pill " + (state.overview.enabled ? "on" : "off");
+    $("#status-text").textContent = state.overview.enabled ? "插件运行中" : "插件已停用";
+    fillTestSelect();
+  }
+
+  $("#refresh-btn").addEventListener("click", async () => {
+    try { await refreshAll(); toast("已刷新", "ok"); }
+    catch (err) { toast(err.message, "bad"); }
+  });
+
+  // One delegated listener; the provider cards are re-rendered on every save.
+  $("#provider-cards").addEventListener("click", onProviderClick);
+
+  refreshAll().then(() => {
+    const initial = (location.hash || "#overview").slice(1);
+    showTab(["overview", "providers", "stepfun", "sovits", "test", "advanced"].includes(initial) ? initial : "overview");
+  }).catch(err => {
+    toast(err.message, "bad");
+    $("#status-text").textContent = "连接失败";
+  });
+})();
+</script>
+</body>
+</html>

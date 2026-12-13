@@ -1,0 +1,5 @@
+{
+  "mcp_bridge_0c1084e65d": "cannot connect to '{0}' ({1}): {2}",
+  "mcp_bridge_988800609d": "registered {0} ({1}) → {2} tools",
+  "mcp_bridge_eef4e493fc": "MCP bridge plugin - supports stdio / SSE / Streamable HTTP transports"
+}

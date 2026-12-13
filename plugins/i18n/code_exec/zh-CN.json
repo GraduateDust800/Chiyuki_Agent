@@ -1,0 +1,14 @@
+{
+  "code_exec_0d2a057170": "…[实时输出过长，后续内容不再实时显示，完整输出见代码结束后的结果]",
+  "code_exec_1af128212e": "执行超时秒数，默认 30",
+  "code_exec_255998bef1": "要执行的 Python 代码",
+  "code_exec_25c4d6b13d": "执行超时秒数，默认 30；live_output 为 true 时忽略",
+  "code_exec_3a04df3652": "要安装的 pip 包名",
+  "code_exec_5f3e9a1c2b": "是否续写上一段代码：设为 true 则将新代码追加到最近一次生成的脚本末尾，而不是新建文件。适合分多步构建脚本（如先写导入和函数，再写主逻辑）。",
+  "code_exec_82538993cb": "代码执行已被 /stop 终止",
+  "code_exec_a511392362": "代码执行超时 ({0}s)",
+  "code_exec_c026333f6f": "Python 代码执行与 pip 安装工具",
+  "code_exec_d3a3ac31ec": "安装 Python pip 包。",
+  "code_exec_d890a6b7ee": "在隔离环境中执行 Python 代码并返回执行结果，脚本在会话工作区目录下运行。",
+  "code_exec_e6d42c4abe": "是否实时返回输出：设为 true 则不设超时，代码边执行边把 stdout/stderr 推送到界面，进程退出后返回完整结果。训练、爬取、批处理等耗时较长、可能超过 timeout 的脚本应当使用它。"
+}

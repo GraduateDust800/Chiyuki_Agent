@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chiyuki Agent WebUI</title>
+    <script>
+    // Apply the saved theme before first paint to avoid a flash.
+    (function () {
+        try {
+            var mode = localStorage.getItem('chiyuki.theme') || 'system';
+            var resolved = mode;
+            if (mode === 'system') {
+                resolved = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+            }
+            document.documentElement.setAttribute('data-theme', resolved);
+        } catch (e) {
+            document.documentElement.setAttribute('data-theme', 'dark');
+        }
+    })();
+    </script>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/vendor/atom-one-dark.min.css">
+    <script src="/static/vendor/socket.io.min.js"></script>
+    <script src="/static/vendor/marked.min.js"></script>
+    <script src="/static/vendor/highlight.min.js"></script>
+</head>
+<body>
+    <div class="app">
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-header">
+                <h1 class="logo">
+                    <span class="logo-icon">&#9670;</span>
+                    Chiyuki Agent
+                </h1>
+                <button class="btn-new-session" id="btnNewSession" title="New Session">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="12" y1="5" x2="12" y2="19"></line>
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="sidebar-workspace-bar">
+                <button class="btn-add-workspace" id="btnAddWorkspace">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"></path>
+                        <line x1="12" y1="11" x2="12" y2="17"></line>
+                        <line x1="9" y1="14" x2="15" y2="14"></line>
+                    </svg>
+                    <span class="btn-add-workspace-label">Add workspace</span>
+                </button>
+            </div>
+            <div class="session-list" id="sessionList">
+            </div>
+            <div class="sidebar-footer">
+                <a href="https://github.com/anomalyco/thinkcli" target="_blank" class="footer-link">About</a>
+            </div>
+        </aside>
+        <main class="main" id="main">
+            <div class="chat-header">
+                <div class="chat-header-left">
+                    <button class="btn-toggle-sidebar" id="btnToggleSidebar" title="Toggle sidebar">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <line x1="3" y1="6" x2="21" y2="6"></line>
+                            <line x1="3" y1="12" x2="21" y2="12"></line>
+                            <line x1="3" y1="18" x2="21" y2="18"></line>
+                        </svg>
+                    </button>
+                    <div class="chat-header-titles">
+                        <h2 class="current-session-name" id="currentSessionName">New Session</h2>
+                        <button class="workspace-chip" id="btnWorkspaceChip" title="Switch workspace">
+                            <svg class="workspace-chip-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"></path>
+                            </svg>
+                            <span class="workspace-chip-label" id="currentWorkspaceName"></span>
+                            <svg class="workspace-chip-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                <polyline points="6 9 12 15 18 9"></polyline>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="chat-header-right">
+                    <button class="btn-header-action" id="btnThemeToggle" title="Toggle theme">
+                        <svg class="theme-icon theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"></path>
+                        </svg>
+                        <svg class="theme-icon theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="4"></circle>
+                            <line x1="12" y1="2" x2="12" y2="4"></line>
+                            <line x1="12" y1="20" x2="12" y2="22"></line>
+                            <line x1="4.9" y1="4.9" x2="6.3" y2="6.3"></line>
+                            <line x1="17.7" y1="17.7" x2="19.1" y2="19.1"></line>
+                            <line x1="2" y1="12" x2="4" y2="12"></line>
+                            <line x1="20" y1="12" x2="22" y2="12"></line>
+                            <line x1="4.9" y1="19.1" x2="6.3" y2="17.7"></line>
+                            <line x1="17.7" y1="6.3" x2="19.1" y2="4.9"></line>
+                        </svg>
+                    </button>
+                    <button class="btn-header-action" id="btnSettings" title="Settings">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="3"></circle>
+                            <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"></path>
+                        </svg>
+                    </button>
+                    <button class="btn-header-action" id="btnClearHistory" title="Clear history">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="3 6 5 6 21 6"></polyline>
+                            <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"></path>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+            <div class="chat-messages" id="chatMessages">
+                <div class="welcome-screen">
+                    <div class="welcome-icon">
+                        <span class="welcome-emoji">✨</span>
+                    </div>
+                    <h3>Welcome to Chiyuki</h3>
+                    <p>Ask anything you want!</p>
+                </div>
+            </div>
+            <div class="chat-input-area">
+                <div class="workspace-accessory" id="workspaceAccessory">
+                    <button class="workspace-chip workspace-chip-accessory" id="btnWorkspaceChipAccessory" title="Choose workspace">
+                        <svg class="workspace-chip-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"></path>
+                        </svg>
+                        <span class="workspace-chip-label" id="accessoryWorkspaceName">Choose workspace</span>
+                        <svg class="workspace-chip-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </button>
+                </div>
+                <div class="attachments-bar" id="attachmentsBar"></div>
+                <div class="upload-progress" id="uploadProgress" style="display:none">
+                    <div class="upload-progress-fill" id="uploadProgressFill"></div>
+                </div>
+                <div class="input-container">
+                    <button class="btn-attach" id="btnAttach" title="上传图片或文件">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"></path>
+                        </svg>
+                    </button>
+                    <input type="file" id="fileInput" multiple style="display:none">
+                    <textarea
+                        id="messageInput"
+                        class="message-input"
+                        placeholder="Type your message... (Enter to send, Shift+Enter for newline)"
+                        rows="1"
+                    ></textarea>
+                    <button class="btn-send" id="btnSend" title="Send message">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <line x1="22" y1="2" x2="11" y2="13"></line>
+                            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </main>
+        <div id="thinkingPanel" class="thinking-panel">
+            <div class="thinking-panel-header">
+                <span class="thinking-panel-label">Thinking</span>
+                <button class="thinking-panel-close" id="btnCloseThinkingPanel" title="Close">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="thinking-panel-body" id="thinkingPanelBody"></div>
+        </div>
+    </div>
+
+    <template id="templateUserMsg">
+        <div class="message message-user">
+            <div class="message-avatar user-avatar"></div>
+            <div class="message-content">
+                <div class="message-bubble user-bubble"></div>
+            </div>
+        </div>
+    </template>
+
+    <template id="templateAiMsg">
+        <div class="message message-ai">
+            <div class="message-avatar ai-avatar"></div>
+            <div class="message-content">
+                <div class="thinking-section" style="display:none">
+                    <div class="thinking-header">
+                        <div class="thinking-indicator thinking-dots">
+                            <span class="thinking-dot"></span>
+                            <span class="thinking-dot"></span>
+                            <span class="thinking-dot"></span>
+                        </div>
+                        <span class="thinking-check-icon">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.5">
+                                <polyline points="20 6 9 17 4 12"></polyline>
+                            </svg>
+                        </span>
+                        <span class="thinking-label">Thinking...</span>
+                        <span class="thinking-header-title"></span>
+                    </div>
+                    <div class="thinking-streaming" style="display:none"></div>
+                </div>
+                <div class="answer-section">
+                    <div class="message-bubble ai-bubble"></div>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <template id="templateSessionItem">
+        <div class="session-item">
+            <div class="session-item-content">
+                <span class="session-icon">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"></path>
+                    </svg>
+                </span>
+                <span class="session-name"></span>
+                <span class="session-count"></span>
+            </div>
+            <button class="btn-delete-session" title="Delete session">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+            </button>
+        </div>
+    </template>
+
+    <template id="templateWorkspaceItem">
+        <div class="workspace-item">
+            <div class="workspace-item-row">
+                <button class="workspace-toggle" title="Collapse">
+                    <svg class="chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                        <polyline points="6 9 12 15 18 9"></polyline>
+                    </svg>
+                </button>
+                <span class="workspace-icon">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"></path>
+                    </svg>
+                </span>
+                <span class="workspace-name"></span>
+                <span class="workspace-count"></span>
+                <button class="workspace-new-session" title="New session here">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="12" y1="5" x2="12" y2="19"></line>
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                    </svg>
+                </button>
+                <button class="workspace-menu-btn" title="More">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                        <circle cx="5" cy="12" r="1.6"></circle>
+                        <circle cx="12" cy="12" r="1.6"></circle>
+                        <circle cx="19" cy="12" r="1.6"></circle>
+                    </svg>
+                </button>
+            </div>
+            <div class="workspace-sessions"></div>
+        </div>
+    </template>
+
+    <div class="ws-overlay" id="pickerModal">
+        <div class="ws-modal">
+            <div class="ws-modal-header">
+                <span class="ws-modal-title" id="pickerTitle">Add workspace</span>
+                <button class="ws-modal-close" id="pickerCancel" title="Close">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="ws-modal-body">
+                <div class="picker-path-row">
+                    <input type="text" class="picker-path-input" id="pickerPathInput" spellcheck="false" placeholder="/path/to/project">
+                    <button class="picker-go" id="pickerGo">Go</button>
+                </div>
+                <div class="picker-toolbar">
+                    <button class="picker-up" id="pickerUp">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <line x1="12" y1="19" x2="12" y2="5"></line>
+                            <polyline points="5 12 12 5 19 12"></polyline>
+                        </svg>
+                        <span id="pickerUpLabel">Up</span>
+                    </button>
+                    <button class="picker-home" id="pickerHome">Home</button>
+                    <label class="picker-hidden">
+                        <input type="checkbox" id="pickerShowHidden">
+                        <span id="pickerHiddenLabel">Hidden</span>
+                    </label>
+                </div>
+                <div class="picker-recents" id="pickerRecents" title=""></div>
+                <div class="picker-list" id="pickerList"></div>
+                <div class="picker-error" id="pickerError"></div>
+            </div>
+            <div class="ws-modal-footer">
+                <button class="btn-secondary" id="pickerCancelBtn">Cancel</button>
+                <button class="btn-primary" id="pickerConfirm">Use this folder</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="ws-overlay" id="wsModal">
+        <div class="ws-modal ws-modal-sm">
+            <div class="ws-modal-header">
+                <span class="ws-modal-title" id="wsModalTitle">Rename workspace</span>
+                <button class="ws-modal-close" id="wsModalClose" title="Close">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="ws-modal-body">
+                <p class="ws-modal-desc" id="wsModalDesc"></p>
+                <input type="text" class="picker-path-input" id="wsModalInput" spellcheck="false">
+                <div class="picker-error" id="wsModalError"></div>
+            </div>
+            <div class="ws-modal-footer">
+                <button class="btn-secondary" id="wsModalCancel">Cancel</button>
+                <button class="btn-primary" id="wsModalConfirm">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="ws-overlay" id="wsDeleteModal">
+        <div class="ws-modal ws-modal-sm">
+            <div class="ws-modal-header">
+                <span class="ws-modal-title" id="wsDeleteTitle">Remove workspace</span>
+                <button class="ws-modal-close" id="wsDeleteClose" title="Close">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="ws-modal-body">
+                <p class="ws-modal-desc" id="wsDeleteDesc"></p>
+                <label class="picker-hidden ws-delete-option">
+                    <input type="checkbox" id="wsDeleteSessions">
+                    <span id="wsDeleteSessionsLabel">Also delete its sessions</span>
+                </label>
+            </div>
+            <div class="ws-modal-footer">
+                <button class="btn-secondary" id="wsDeleteCancel">Cancel</button>
+                <button class="btn-primary btn-danger" id="wsDeleteConfirm">Remove</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="ws-overlay" id="settingsModal">
+        <div class="ws-modal settings-modal">
+            <div class="ws-modal-header">
+                <span class="ws-modal-title" id="settingsTitle">Settings</span>
+                <button class="ws-modal-close" id="settingsClose" title="Close">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+            <div class="settings-body">
+                <aside class="settings-nav" id="settingsNav">
+                    <button type="button" class="settings-nav-item active" data-section="general" id="settingsNavGeneral">通用</button>
+                    <button type="button" class="settings-nav-item" data-section="plugins" id="settingsNavPlugins">插件管理</button>
+                    <button type="button" class="settings-nav-item" data-section="configs" id="settingsNavConfigs">插件配置</button>
+                    <button type="button" class="settings-nav-item" data-section="global" id="settingsNavGlobal">全局配置</button>
+                    <button type="button" class="settings-nav-item" data-section="memory" id="settingsNavMemory">记忆管理</button>
+                </aside>
+                <div class="settings-content">
+                    <!-- -------------------------------------------------- general -->
+                    <section class="settings-pane" id="settingsPaneGeneral">
+                        <div class="settings-pane-title" id="settingsGeneralTitle">通用设置</div>
+                        <div class="settings-card">
+                            <label class="settings-field">
+                                <span class="settings-field-label" id="generalUsernameLabel">WebUI 用户名</span>
+                                <input type="text" id="generalUsername" class="settings-text-input"
+                                       placeholder="输入你在 WebUI 中使用的名字">
+                                <span class="settings-field-hint" id="generalUsernameHint">AI 会按这个名字区分并记录你的记忆。</span>
+                            </label>
+                            <div class="settings-field">
+                                <span class="settings-field-label" id="generalThinkingLabel">思考展示方式</span>
+                                <div class="segmented" id="generalThinkingSeg">
+                                    <button type="button" data-thinking="summary" id="generalThinkSummary">摘要</button>
+                                    <button type="button" data-thinking="raw" id="generalThinkRaw">原始</button>
+                                </div>
+                                <span class="settings-field-hint" id="generalThinkingHint">摘要：用总结模型压缩思考；原始：直接展示模型思考过程。保存后立即对 WebUI 生效，CLI 重启后生效。</span>
+                            </div>
+                        </div>
+                        <div class="settings-pane-status" id="settingsGeneralStatus"></div>
+                    </section>
+
+                    <!-- -------------------------------------------------- plugins -->
+                    <section class="settings-pane" id="settingsPanePlugins" style="display:none">
+                        <div class="settings-pane-title" id="settingsPluginsTitle">插件管理</div>
+                        <div class="settings-plugin-list" id="settingsPluginList"></div>
+                        <div class="settings-pane-status" id="settingsPluginStatus"></div>
+                    </section>
+
+                    <!-- ------------------------------------------------ file edit -->
+                    <section class="settings-pane settings-pane-files" id="settingsPaneFiles" style="display:none">
+                        <aside class="settings-side" id="settingsGroupSide">
+                            <div class="settings-side-label" id="settingsPluginsLabel">插件</div>
+                            <div class="settings-group-list" id="settingsGroupList"></div>
+                        </aside>
+                        <div class="settings-main">
+                            <div class="settings-main-head">
+                                <div class="settings-file-tabs" id="settingsFileTabs"></div>
+                                <div class="segmented settings-mode-segmented" id="settingsModeSegmented">
+                                    <button type="button" data-mode="form" id="settingsModeForm">表单</button>
+                                    <button type="button" data-mode="source" id="settingsModeSource">源码</button>
+                                </div>
+                            </div>
+                            <div class="settings-editor-wrap">
+                                <div class="code-editor" id="settingsCodeEditor">
+                                    <pre class="code-highlight" aria-hidden="true"><code id="settingsHighlight" class="hljs"></code></pre>
+                                    <textarea id="settingsEditor" class="settings-editor code-input" spellcheck="false"
+                                              placeholder="选择一个配置文件进行编辑"></textarea>
+                                </div>
+                                <div class="settings-form" id="settingsForm"></div>
+                                <div class="settings-empty" id="settingsEmpty">选择一个配置文件进行编辑</div>
+                            </div>
+                            <div class="settings-status" id="settingsStatus"></div>
+                        </div>
+                    </section>
+
+                    <!-- --------------------------------------------------- memory -->
+                    <section class="settings-pane" id="settingsPaneMemory" style="display:none">
+                        <div class="settings-pane-title" id="settingsMemoryTitle">记忆管理</div>
+                        <div class="settings-memory-head">
+                            <div class="segmented" id="settingsMemoryTabs">
+                                <button type="button" data-memtab="atoms" class="active" id="memoryTabAtoms">自动记忆</button>
+                                <button type="button" data-memtab="persistent" id="memoryTabPersistent">永久记忆</button>
+                            </div>
+                            <div class="settings-memory-tools">
+                                <input type="text" id="memoryQuery" class="settings-text-input" placeholder="搜索记忆...">
+                                <button type="button" class="btn-secondary" id="memoryRefresh">刷新</button>
+                            </div>
+                        </div>
+                        <div class="settings-memory-list" id="memoryList"></div>
+                        <div class="settings-memory-add">
+                            <textarea id="memoryContent" class="settings-text-input" rows="2"
+                                      placeholder="新增一条记忆内容..."></textarea>
+                            <div class="settings-memory-add-row">
+                                <select id="memoryType" class="settings-select">
+                                    <option value="factual">factual</option>
+                                    <option value="episodic">episodic</option>
+                                    <option value="preference">preference</option>
+                                    <option value="emotion">emotion</option>
+                                    <option value="relational">relational</option>
+                                    <option value="planned">planned</option>
+                                </select>
+                                <input type="number" id="memoryImportance" class="settings-number"
+                                       min="1" max="10" value="7" title="重要性">
+                                <input type="text" id="memoryTags" class="settings-text-input"
+                                       placeholder="标签, 逗号分隔">
+                                <button type="button" class="btn-primary" id="memoryAdd">添加</button>
+                            </div>
+                        </div>
+                        <div class="settings-pane-status" id="memoryStatus"></div>
+                    </section>
+                </div>
+            </div>
+            <div class="settings-footer">
+                <div class="settings-theme">
+                    <span class="settings-theme-label" id="settingsThemeLabel">Theme</span>
+                    <div class="segmented" id="themeSegmented">
+                        <button type="button" data-theme-mode="system" id="themeSystem">System</button>
+                        <button type="button" data-theme-mode="light" id="themeLight">Light</button>
+                        <button type="button" data-theme-mode="dark" id="themeDark">Dark</button>
+                    </div>
+                </div>
+                <div class="settings-actions" id="settingsActions">
+                    <button class="btn-secondary" id="settingsReset" title="Discard changes">Reset</button>
+                    <button class="btn-primary" id="settingsSave">Save &amp; Reload</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast-container" id="toastContainer"></div>
+
+    <script>
+    // i18n initialization for static elements
+    (function() {
+        var _t = window.CHIYUKI_I18N || {};
+        function tr(key, fallback) { return _t[key] || fallback || key; }
+
+        // Update page title
+        document.title = tr('webui_title', document.title);
+
+        // Update sidebar footer link text
+        var footerLinks = document.querySelectorAll('.footer-link');
+        footerLinks.forEach(function(el) {
+            el.textContent = tr('about', el.textContent);
+        });
+
+        // Update thinking panel label
+        var panelLabels = document.querySelectorAll('.thinking-panel-label');
+        panelLabels.forEach(function(el) {
+            el.textContent = tr('thinking_label', el.textContent);
+        });
+
+        // Workspace / picker labels
+        var byId = function(id, key, fallback) {
+            var el = document.getElementById(id);
+            if (el) el.textContent = tr(key, fallback);
+        };
+        byId('accessoryWorkspaceName', 'choose_workspace', 'Choose workspace');
+        document.querySelectorAll('.btn-add-workspace-label').forEach(function(el) {
+            el.textContent = tr('add_workspace', 'Add workspace');
+        });
+        byId('pickerTitle', 'add_workspace', 'Add workspace');
+        byId('pickerUpLabel', 'picker_up', 'Up');
+        byId('pickerHome', 'picker_home', 'Home');
+        byId('pickerHiddenLabel', 'picker_show_hidden', 'Hidden');
+        byId('pickerGo', 'picker_go', 'Go');
+        byId('pickerCancelBtn', 'btn_cancel', 'Cancel');
+        byId('pickerConfirm', 'picker_use_folder', 'Use this folder');
+        byId('wsModalCancel', 'btn_cancel', 'Cancel');
+        byId('wsDeleteCancel', 'btn_cancel', 'Cancel');
+        byId('wsDeleteSessionsLabel', 'ws_delete_sessions', 'Also delete its sessions');
+
+        // Settings dialog
+        byId('settingsTitle', 'settings_title', 'Settings');
+        byId('settingsPluginsLabel', 'settings_plugins', 'Plugins');
+        byId('settingsThemeLabel', 'settings_theme', 'Theme');
+        byId('settingsSave', 'settings_save', 'Save & Reload');
+        byId('settingsReset', 'settings_reset', 'Reset');
+        byId('settingsEmpty', 'settings_empty', 'Select a plugin configuration to edit');
+        byId('settingsModeForm', 'settings_mode_form', 'Form');
+        byId('settingsModeSource', 'settings_mode_source', 'Source');
+        byId('themeSystem', 'theme_system', 'System');
+        byId('themeLight', 'theme_light', 'Light');
+        byId('themeDark', 'theme_dark', 'Dark');
+
+        // Settings navigation + pane titles
+        byId('settingsNavGeneral', 'settings_nav_general', 'General');
+        byId('settingsNavPlugins', 'settings_nav_plugins', 'Plugins');
+        byId('settingsNavConfigs', 'settings_nav_configs', 'Plugin Configs');
+        byId('settingsNavGlobal', 'settings_nav_global', 'Global Configs');
+        byId('settingsNavMemory', 'settings_nav_memory', 'Memory');
+        byId('settingsGeneralTitle', 'settings_general_title', 'General Settings');
+        byId('settingsPluginsTitle', 'settings_plugins_title', 'Plugin Management');
+        byId('settingsMemoryTitle', 'settings_memory_title', 'Memory Management');
+
+        // General pane
+        byId('generalUsernameLabel', 'settings_general_username', 'WebUI Username');
+        byId('generalUsernameHint', 'settings_general_username_hint', 'The AI uses this name to distinguish and record your memories.');
+        byId('generalThinkingLabel', 'settings_general_thinking', 'Thinking display');
+        byId('generalThinkSummary', 'settings_thinking_summary', 'Summary');
+        byId('generalThinkRaw', 'settings_thinking_raw', 'Raw');
+        byId('generalThinkingHint', 'settings_general_thinking_hint', "Summary: compress thinking with a summarizer model. Raw: show the model's reasoning directly. Applies to the WebUI immediately after saving; applies to the CLI after restart.");
+        var generalUserInput = document.getElementById('generalUsername');
+        if (generalUserInput) generalUserInput.setAttribute('placeholder',
+            tr('settings_general_username_placeholder', 'Enter the name you use in the WebUI'));
+
+        // Memory pane
+        byId('memoryTabAtoms', 'settings_memory_atoms', 'Auto Memory');
+        byId('memoryTabPersistent', 'settings_memory_persistent', 'Persistent Memory');
+        byId('memoryRefresh', 'settings_memory_refresh', 'Refresh');
+        byId('memoryAdd', 'settings_memory_add', 'Add');
+        var memQuery = document.getElementById('memoryQuery');
+        if (memQuery) memQuery.setAttribute('placeholder',
+            tr('settings_memory_search_placeholder', 'Search memories...'));
+        var memContent = document.getElementById('memoryContent');
+        if (memContent) memContent.setAttribute('placeholder',
+            tr('settings_memory_new_placeholder', 'Add a new memory...'));
+        var memImportance = document.getElementById('memoryImportance');
+        if (memImportance) memImportance.setAttribute('title',
+            tr('settings_memory_importance', 'Importance'));
+        var memTags = document.getElementById('memoryTags');
+        if (memTags) memTags.setAttribute('placeholder',
+            tr('settings_memory_tags_placeholder', 'Tags, comma-separated'));
+
+        var editorEl = document.getElementById('settingsEditor');
+        if (editorEl) editorEl.setAttribute('placeholder', tr('settings_empty', 'Select a plugin configuration to edit'));
+    })();
+    </script>
+    <script src="/static/app.js"></script>
+</body>
+</html>

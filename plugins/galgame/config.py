@@ -1,0 +1,354 @@
+"""Configuration for the ``galgame`` (视觉小说) plugin.
+
+Defaults live in code; ``plugins/config/galgame/config.yaml`` overrides them.
+The plugin is self-contained: its own FastAPI server serves a Vue 3 frontend,
+its own save store keeps scene progress, and image generation reuses the
+credentials of the ``image_gen`` plugin (or the ``IMAGE_*`` environment
+variables) so a single API key powers both.
+"""
+from __future__ import annotations
+
+import copy
+import os
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from src.logger import get_logger
+
+log = get_logger("galgame")
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CONFIG_PATH = _PROJECT_ROOT / "plugins" / "config" / "galgame" / "config.yaml"
+DATA_DIR = _PROJECT_ROOT / "data" / "plugin_data" / "galgame"
+SAVES_DIR = DATA_DIR / "saves"
+GENERATED_DIR = DATA_DIR / "generated"
+AUDIO_DIR = DATA_DIR / "audio"
+DYNAMIC_DIR = DATA_DIR / "dynamic"
+TTS_DIR = DATA_DIR / "tts"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+STORY_DIR = Path(__file__).resolve().parent / "story"
+
+DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
+    "enabled": True,
+    # ---- HTTP server (the plugin's own frontend) --------------------------
+    "server": {
+        "host": "0.0.0.0",
+        "port": 8096,
+        # Open the game in the default browser on first startup.
+        "open_browser": False,
+    },
+    # ---- Story / dialogue -------------------------------------------------
+    "story": {
+        # Story id under plugins/galgame/story/<id>.json (without extension).
+        "default": "default",
+        # How many recent lines to replay into the model context.
+        "replay_messages": 24,
+        # Fallback reply when the model is unavailable.
+        "offline_reply": "（千雪歪了歪头，耳朵轻轻抖了一下）……信号好像有点飘，能再说一次吗？",
+    },
+    # ---- Character --------------------------------------------------------
+    "character": {
+        "name": "猫宫千雪",
+        "display_name": "千雪",
+        # Spoken-name used inside prompts; affects nothing else.
+        "address_user": "主人",
+        # Emotion labels the frontend can render. Order matters: the first
+        # label is the neutral fallback.
+        "emotions": ["normal", "smile", "shy", "sad", "surprised", "angry", "think"],
+        # Default StepFun voice; a story's own ``character.voice`` wins, and
+        # ``tts.voice`` is the fallback for stories that leave it empty.
+        "voice": "",
+        # Fixed appearance description for sprite generation; emotion
+        # fragments are appended by the plugin.
+        "sprite_prompt": "",
+    },
+    # ---- Auto illustration ------------------------------------------------
+    "autodraw": {
+        "enabled": True,
+        # Reuse image_gen credentials by default.
+        "use_image_gen_config": True,
+        "api_key": "",
+        "base_url": "",
+        "model": "",
+        "timeout": 180,
+        # Backgrounds are wide; sprites are portrait.
+        "background_size": "1536x864",
+        "sprite_size": "768x1152",
+        # Sprites are painted on a flat backdrop and keyed out locally, so the
+        # bust can sit in the corner of the dialogue box without a card.
+        "sprite_cutout": True,
+        "sprite_key_color": "#00b140",
+        "num_inference_steps": 28,
+        "guidance_scale": 7,
+        "negative_prompt": (
+            "lowres, bad anatomy, bad hands, text, error, missing fingers, "
+            "extra digit, fewer digits, cropped, worst quality, low quality, "
+            "normal quality, jpeg artifacts, signature, watermark, username, blurry"
+        ),
+        # Shared style suffix appended to every generated prompt.
+        "style_suffix": (
+            "，日系视觉小说插画风格，细腻色彩，高质量，干净构图，无文字"
+        ),
+        # Cap the number of generated images kept on disk (0 = unlimited).
+        "max_images": 200,
+        # Reuse a picture whose prompt is nearly identical to a recent one, so
+        # a hallway described in two slightly different ways is not repainted.
+        "reuse_similar": True,
+        "reuse_ratio": 0.72,
+        # Warm the cache while the player is still on the title screen.
+        "prefetch": True,
+        "prefetch_backgrounds": 4,
+        "prefetch_sprites": ["normal"],
+    },
+    # ---- Audio ------------------------------------------------------------
+    "audio": {
+        # Prefer the Blue Archive pack when it has been fetched; otherwise the
+        # procedurally synthesised cues are used.
+        "use_blue_archive": True,
+        # Initial slider positions of the in-game settings panel (0..1). The
+        # player's own values in data/plugin_data/galgame/settings.json win.
+        "bgm_volume": 0.35,
+        "sfx_volume": 0.6,
+    },
+    # ---- Character voice (StepFun TTS / existing tts plugin) --------------
+    "tts": {
+        "enabled": True,
+        # ``auto``     — StepFun when a StepFun key can be found, else the tts plugin
+        # ``stepfun``  — always StepFun (``/audio/speech``)
+        # ``plugin``   — always the existing ``plugins/tts`` provider chain
+        "provider": "auto",
+        # StepFun open platform. Leave api_key empty to reuse the key of the
+        # StepFun model preset in data/models/models.json.
+        "api_key": "",
+        "base_url": "https://api.stepfun.com/v1",
+        "model": "stepaudio-3-tts",
+        "voice": "yuanqishaonv",
+        # Voice cloning (POST /files -> POST /audio/voices).
+        "clone_model": "step-tts-2",
+        "response_format": "mp3",
+        "sample_rate": 24000,
+        "speed": 1.0,
+        "volume": 1.0,
+        "timeout": 60,
+        # Keep at most this many synthesized clips on disk (0 = unlimited).
+        "cache_max": 600,
+        # Start reading a line aloud as soon as it appears.
+        "auto_play": True,
+        # Global natural-language direction handed to stepaudio-3-tts.
+        "instruction": "用温柔、轻快、带一点俏皮的少女语气朗读，像在跟喜欢的人说话，语速自然。",
+        # Per-emotion direction appended to the global instruction.
+        "emotion_instructions": {
+            "normal": "语气平静温柔。",
+            "smile": "嘴角带着笑意，声音轻快。",
+            "happy": "开心得语调上扬，尾音带着笑。",
+            "shy": "害羞地小声说话，气息有点不稳。",
+            "sad": "声音低下去，带一点鼻音。",
+            "surprised": "惊讶地轻轻吸气，语速变快。",
+            "angry": "鼓起脸颊，语气带着不服气。",
+            "think": "若有所思地放慢语速。",
+            "love": "声音软下来，像在耳边低语。",
+            "question": "带着疑问的上扬尾音。",
+            "sigh": "轻轻叹气，语气放松。",
+            "sweat": "尴尬地干笑，语速有点乱。",
+            "awkward": "局促地吞吞吐吐。",
+            "speechless": "无奈地停顿一下。",
+            "shock": "震惊得失声。",
+            "disgust": "嫌弃地皱眉说话。",
+        },
+        # Used by the plugin provider: TTS plugins dislike long inputs.
+        "plugin_max_chars": 180,
+    },
+    # ---- AI continuation --------------------------------------------------
+    "branch": {
+        "enabled": True,
+        # How many improvised beats to keep per story (disk cap).
+        "max_nodes": 600,
+        # Recent dialogue lines replayed into the branching prompt.
+        "context_messages": 16,
+        # How many options the model should invent.
+        "options": 3,
+        # Fallback beat when the model is unavailable.
+        "offline_text": "（她眨了眨眼，像是在重新组织语言）……唔，那我们换个话题，好不好？",
+        # Let improvised beats move to a new background when the story does
+        # (a walk to the kitchen, dusk turning into night, rain starting...).
+        "scene_change": True,
+        # Two scene descriptions this similar are treated as the same place,
+        # so an improvised beat never pays for a duplicate illustration.
+        "scene_reuse_ratio": 0.72,
+        # "Give me a few ideas": ask the model what the *player* could do next.
+        "suggest": {
+            "enabled": True,
+            # How many ideas to ask for (2..4).
+            "count": 3,
+            # Used when the model cannot be reached, so the button still helps.
+            "offline": [
+                "轻轻握住她的手",
+                "笑着把话题岔开",
+                "什么也不说，安静地看着她",
+            ],
+        },
+    },
+    # ---- Tools / commands -------------------------------------------------
+    # ``false`` keeps /galgame but stops exposing the ``open_galgame`` tool to
+    # the model (some players dislike the agent advertising the game).
+    "tools": True,
+}
+
+
+def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    result = copy.deepcopy(base)
+    for key, value in (override or {}).items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = _deep_merge(result[key], value)
+        else:
+            result[key] = copy.deepcopy(value)
+    return result
+
+
+def load_config(path: Optional[Path] = None) -> Dict[str, Any]:
+    cfg_path = Path(path) if path else CONFIG_PATH
+    user_cfg: Dict[str, Any] = {}
+    if cfg_path.exists():
+        try:
+            import yaml
+
+            with open(cfg_path, "r", encoding="utf-8") as fh:
+                user_cfg = yaml.safe_load(fh) or {}
+        except Exception as exc:  # pragma: no cover - best effort
+            log.error("读取 galgame 配置失败 %s: %s", cfg_path, exc)  # i18n: keep
+            user_cfg = {}
+    if not isinstance(user_cfg, dict):
+        user_cfg = {}
+    cfg = _deep_merge(DEFAULT_CONFIG, user_cfg)
+    _apply_env(cfg)
+    return cfg
+
+
+def _apply_env(cfg: Dict[str, Any]) -> None:
+    draw = cfg.setdefault("autodraw", {})
+    if not str(draw.get("api_key") or "").strip():
+        draw["api_key"] = os.getenv("IMAGE_API_KEY", "")
+    if not str(draw.get("base_url") or "").strip():
+        draw["base_url"] = os.getenv("IMAGE_BASE_URL", "")
+    if not str(draw.get("model") or "").strip():
+        draw["model"] = os.getenv("IMAGE_MODEL", "")
+
+    tts = cfg.setdefault("tts", {})
+    if not str(tts.get("api_key") or "").strip():
+        tts["api_key"] = (os.getenv("STEPFUN_API_KEY", "")
+                          or os.getenv("STEP_API_KEY", ""))
+    if not str(tts.get("base_url") or "").strip():
+        tts["base_url"] = os.getenv("STEPFUN_BASE_URL", "")
+
+
+def _stepfun_key_from_models() -> Dict[str, str]:
+    """Find a StepFun key in the model-preset store the WebUI maintains.
+
+    A working install usually already has a ``step-5`` preset pointing at
+    ``api.stepfun.com``; asking the player to paste the same key a second time
+    just to hear a line read aloud would be silly.
+    """
+    path = _PROJECT_ROOT / "data" / "models" / "models.json"
+    try:
+        import json
+
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    models = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(models, list):
+        return {}
+    active = str(data.get("active") or "")
+    ordered = sorted(
+        models,
+        key=lambda item: 0 if str(item.get("id") or "") == active else 1,
+    )
+    for item in ordered:
+        if not isinstance(item, dict):
+            continue
+        base = str(item.get("base_url") or "")
+        key = str(item.get("api_key") or "").strip()
+        if key and "stepfun" in base:
+            return {"api_key": key, "base_url": base or "https://api.stepfun.com/v1"}
+    return {}
+
+
+def _stepfun_key_from_tts_plugin() -> Dict[str, str]:
+    """Check the existing ``tts`` plugin for a StepFun-compatible provider."""
+    try:
+        from plugins.tts.config import load_config as load_tts_config
+
+        cfg = load_tts_config()
+    except Exception:
+        return {}
+    providers = cfg.get("providers") or {}
+    for name in ("stepfun", "openai_compatible", "openai"):
+        block = providers.get(name)
+        if not isinstance(block, dict):
+            continue
+        base = str(block.get("base_url") or "")
+        key = str(block.get("api_key") or "").strip()
+        if key and "stepfun" in base:
+            return {"api_key": key, "base_url": base}
+    return {}
+
+
+def tts_credentials(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Resolve everything :mod:`plugins.galgame.tts` needs to call StepFun.
+
+    Order: this plugin's own block -> environment -> the ``tts`` plugin ->
+    the WebUI model-preset store. The first key found wins; the base URL and
+    model keep their own defaults so a partial override (just a key) works.
+    """
+    tts = cfg.get("tts", {}) or {}
+    api_key = str(tts.get("api_key") or "").strip()
+    base_url = str(tts.get("base_url") or "").strip()
+    model = str(tts.get("model") or "").strip()
+
+    if not api_key:
+        found = _stepfun_key_from_tts_plugin() or _stepfun_key_from_models()
+        api_key = str(found.get("api_key") or "").strip()
+        base_url = base_url or str(found.get("base_url") or "").strip()
+
+    return {
+        "api_key": api_key,
+        "base_url": base_url or "https://api.stepfun.com/v1",
+        "model": model or "stepaudio-3-tts",
+        "clone_model": str(tts.get("clone_model") or "step-tts-2").strip(),
+        "timeout": float(tts.get("timeout") or 60),
+    }
+
+
+def image_credentials(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Resolve the image API credentials.
+
+    Prefer this plugin's own ``autodraw`` block, then (when
+    ``use_image_gen_config`` is on) the ``image_gen`` plugin's config so a
+    working setup does not have to be duplicated, then the environment.
+    """
+    draw = cfg.get("autodraw", {}) or {}
+    api_key = str(draw.get("api_key") or "").strip()
+    base_url = str(draw.get("base_url") or "").strip()
+    model = str(draw.get("model") or "").strip()
+    timeout = float(draw.get("timeout") or 180)
+
+    if draw.get("use_image_gen_config", True):
+        try:
+            from plugins.image_gen.config import load_config as load_image_config
+
+            image_cfg = load_image_config()
+            api = image_cfg.get("api", {}) or {}
+            api_key = api_key or str(api.get("api_key") or "").strip()
+            base_url = base_url or str(api.get("base_url") or "").strip()
+            model = model or str(api.get("model") or "").strip()
+            if not draw.get("timeout"):
+                timeout = float(api.get("timeout") or timeout)
+        except Exception:
+            pass
+
+    return {
+        "api_key": api_key,
+        "base_url": base_url or "https://api.siliconflow.cn/v1",
+        "model": model or "Kwai-Kolors/Kolors",
+        "timeout": timeout,
+    }

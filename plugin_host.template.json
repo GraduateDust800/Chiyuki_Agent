@@ -1,0 +1,40 @@
+{
+  "host_id": "gpu-box",
+  "listen": {
+    "host": "127.0.0.1",
+    "port": 8710,
+    "token": "${CHIYUKI_REMOTE_TOKEN}"
+  },
+  "tls": {
+    "enabled": false,
+    "cert_file": "",
+    "key_file": ""
+  },
+  "config_file": "config.json",
+  "plugins_dir": "plugins",
+  "plugins": {
+    "include": ["image_gen", "code_exec", "computer_control", "voice_recognition"],
+    "exclude": [],
+    "deny_frontend": true,
+    "install_requirements": true,
+    "disabled_file": "data/plugin_host/disabled_plugins.json"
+  },
+  "workspace": "",
+  "workspace_mode": "host",
+  "workspace_map": {},
+  "language": "zh-CN",
+  "concurrency": 8,
+  "call_timeout": 600,
+  "max_result_bytes": 2097152,
+  "artifacts": {
+    "roots": [".", "data"],
+    "scan_output": true,
+    "max_files": 16,
+    "max_bytes": 52428800,
+    "ttl": 300,
+    "chunk_bytes": 1048576
+  },
+  "args": {},
+  "debug": false,
+  "allow_remote_shutdown": false
+}

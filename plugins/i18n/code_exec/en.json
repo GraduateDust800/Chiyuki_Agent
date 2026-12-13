@@ -1,0 +1,14 @@
+{
+  "code_exec_0d2a057170": "…[live output too long; further output is no longer streamed, the complete output is in the result]",
+  "code_exec_1af128212e": "Execution timeout in seconds, default 30",
+  "code_exec_255998bef1": "The Python code to execute",
+  "code_exec_25c4d6b13d": "Execution timeout in seconds, default 30; ignored when live_output is true",
+  "code_exec_3a04df3652": "The pip package name(s) to install",
+  "code_exec_5f3e9a1c2b": "Continue the previous script: when true the new code is appended to the most recently generated file instead of creating a new one. Useful for building a script in stages (imports → helpers → main logic).",
+  "code_exec_82538993cb": "Code execution stopped by /stop",
+  "code_exec_a511392362": "Code execution timed out ({0}s)",
+  "code_exec_c026333f6f": "Python code execution and pip install tool",
+  "code_exec_d3a3ac31ec": "Install Python pip packages.",
+  "code_exec_d890a6b7ee": "Execute Python code in an isolated environment and return the result; the script runs in the session workspace directory.",
+  "code_exec_e6d42c4abe": "Return output live: when true there is no timeout, stdout/stderr are pushed to the UI while the code runs, and the complete output is returned when the process exits. Use it for long scripts -- training, crawling, batch processing -- that may exceed timeout."
+}

@@ -1,0 +1,22 @@
+{
+  "web_images_111120f58f": "search_description 是搜索引擎的元数据，不代表看过这张图；在断言它符合需求之前请自行确认。",
+  "web_images_11819eed6d": "来源页面: {0}",
+  "web_images_19e39c872d": "query 不能为空",
+  "web_images_1b3361481c": "web_images plugin loaded (网络图片搜索)",
+  "web_images_1cd14d88ee": "跨多个图源搜索网络图片（必应/百度/360/DuckDuckGo，可选 SearXNG），自动排序去重并下载。搜到的图会直接交付：QQ 会话中直接发给用户；WebUI 中返回 Markdown 图片链接（需把链接原样放进回复）。当用户想要某个东西、场景或人物的图片时使用。",
+  "web_images_26e3becfda": "配置已重载",
+  "web_images_2c63cbe1ca": "请把以下 Markdown 原样放进你的回复发送给用户：\n",
+  "web_images_3e6c7bdd6b": "读取配置失败 {0}: {1}",
+  "web_images_44b1f6d3ef": "file_share 托管失败，回退: %s",
+  "web_images_7396eb5bcf": "要返回的图片数量。必须按用户要求的数量填写：一张/一幅=1，几张=3，多张=5；未指定时默认 5。",
+  "web_images_a5eb3e1fb3": "图片搜索插件已在配置中禁用",
+  "web_images_afb62932a7": "已发送",
+  "web_images_b7f98af1c1": "图片搜索关键词",
+  "web_images_c01ce7a6ad": "count 必须是整数",
+  "web_images_c0ec717e3b": "多源网络图片搜索（必应/百度/360/DuckDuckGo，可选 SearXNG）",
+  "web_images_d425632c22": "图片已下载到本地。",
+  "web_images_d90274ff8d": "其余图片保存在本地：",
+  "web_images_e767d34c78": "发送失败",
+  "web_images_f377744281": "{0} 张图已通过 QQ 发送给用户，无需在回复里重复。",
+  "web_images_ff41f2bf63": "是否开启安全搜索，默认跟随插件配置"
+}

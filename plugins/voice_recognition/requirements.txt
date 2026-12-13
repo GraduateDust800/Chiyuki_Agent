@@ -1,0 +1,4 @@
+requests
+pyyaml
+# QQ 语音（SILK v3）本地解码，缺失时语音识别会退回 [语音]
+pilk

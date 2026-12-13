@@ -1,0 +1,19 @@
+{
+  "name": "chiyuki-qq-panel",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "QQ control panel for the Chiyuki qq_adapter plugin",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "vue": "3.5.45"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.11",
+    "vite": "^8.3.8"
+  }
+}

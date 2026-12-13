@@ -1,0 +1,243 @@
+{
+  "id": "default",
+  "title": "猫宫千雪 · 缘结绘卷",
+  "subtitle": "与你同住的和式宅邸里，某个黄昏。",
+  "version": 1,
+  "start": "prologue_1",
+  "affection_max": 20,
+  "nodes": {
+    "prologue_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "normal",
+      "text": "主人，你回来啦。",
+      "bg": "bg_room",
+      "bg_prompt": "日式宅邸的缘侧走廊，黄昏，夕阳透过纸门洒在木地板上，远处庭院有樱花树，温暖的橘金色光线，日系视觉小说背景，无人物",
+      "sfx": "bell",
+      "next": "prologue_2"
+    },
+    "prologue_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "text": "我刚刚在廊下数樱花呢……数到第十七片的时候，就听见你的脚步声了喵~",
+      "next": "prologue_3"
+    },
+    "prologue_3": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "shy",
+      "text": "才、才不是在等你哦。只是刚好……想在这里坐一会儿而已。",
+      "sfx": "heartbeat",
+      "next": "prologue_4"
+    },
+    "prologue_4": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "normal",
+      "text": "要一起坐吗？今天的晚风，很舒服的。",
+      "next": "choice_1"
+    },
+    "choice_1": {
+      "type": "choice",
+      "text": "你要怎么回应她？",
+      "options": [
+        {
+          "text": "在她身边坐下",
+          "affection": 3,
+          "next": "sit_1"
+        },
+        {
+          "text": "去厨房给她端一杯热茶",
+          "affection": 2,
+          "next": "tea_1"
+        },
+        {
+          "text": "伸手揉揉她的头",
+          "affection": 4,
+          "next": "pat_1"
+        }
+      ],
+      "allow_custom": true,
+      "custom_hint": "也可以做点别的，千雪会跟着你的反应继续。",
+      "custom_placeholder": "写下你想做的事……"
+    },
+    "sit_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "text": "唔……你身上有外面风的味道。还有一点点，让人安心的味道。",
+      "sfx": "select",
+      "next": "sit_2"
+    },
+    "sit_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "shy",
+      "text": "啊、我不是在闻你啦！只是……凑巧而已！",
+      "next": "after_choice_1"
+    },
+    "tea_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "surprised",
+      "text": "咦，给我的？",
+      "sfx": "select",
+      "next": "tea_2"
+    },
+    "tea_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "text": "嘿嘿……捧在手心里暖暖的。主人泡的茶，好像总比别人多一点甜味喵。",
+      "next": "after_choice_1"
+    },
+    "pat_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "shy",
+      "text": "呜……耳朵、耳朵会不听话地抖起来的……",
+      "sfx": "heartbeat",
+      "next": "pat_2"
+    },
+    "pat_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "text": "再、再摸一会儿也可以啦。就一会儿哦。",
+      "next": "after_choice_1"
+    },
+    "after_choice_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "normal",
+      "text": "对了，主人。今天……有没有什么想说的话？",
+      "next": "free_1"
+    },
+    "free_1": {
+      "type": "free",
+      "text": "千雪把身子转过来，认真地看着你。",
+      "prompt": "主人想和我聊聊今天的事，或者随便说点什么。这里是自由对话时间。",
+      "next": "chapter_2_1",
+      "hint": "想说什么都可以，千雪会认真听。"
+    },
+    "chapter_2_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "normal",
+      "text": "……嗯，我都听着呢。",
+      "bg": "bg_rain",
+      "bg_prompt": "雨夜的日式庭院，屋檐下挂着风铃，纸灯笼透出暖光，雨丝斜落，石板路湿润反光，蓝紫色夜色，日系视觉小说背景，无人物",
+      "sfx": "page",
+      "next": "chapter_2_2"
+    },
+    "chapter_2_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "think",
+      "text": "其实呀，我一直觉得——能住在这里，和大家一起，是件很奢侈的事情。",
+      "next": "chapter_2_3"
+    },
+    "chapter_2_3": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "sad",
+      "text": "所以，如果主人哪天累了、撑不住了……一定要告诉我，好不好？",
+      "next": "choice_2"
+    },
+    "choice_2": {
+      "type": "choice",
+      "text": "你轻轻吸了一口气。",
+      "options": [
+        {
+          "text": "「好，我答应你。」",
+          "affection": 4,
+          "next": "promise_1"
+        },
+        {
+          "text": "「先担心你自己吧，小迷糊。」",
+          "affection": 1,
+          "next": "tease_1"
+        },
+        {
+          "text": "沉默地握住了她的手",
+          "affection": 5,
+          "next": "hold_1"
+        },
+        {
+          "text": "把那些说不出口的话，慢慢讲给她听",
+          "next": "",
+          "affection": 3,
+          "dynamic": true
+        }
+      ],
+      "allow_custom": true,
+      "custom_hint": "或者，用自己的话回答她。",
+      "custom_placeholder": "写下你的回答……"
+    },
+    "promise_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "text": "嗯！那我们说好了。拉钩——骗人的话，要请我吃一百个团子哦。",
+      "sfx": "chime",
+      "next": "final_1"
+    },
+    "tease_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "angry",
+      "text": "唔……！我才不是小迷糊！明明是认真在担心你诶！",
+      "sfx": "error",
+      "next": "tease_2"
+    },
+    "tease_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "shy",
+      "text": "……不过，被你这么说，好像也不坏。笨蛋主人。",
+      "next": "final_1"
+    },
+    "hold_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "surprised",
+      "text": "——！",
+      "sfx": "heartbeat",
+      "next": "hold_2"
+    },
+    "hold_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "shy",
+      "text": "……手，好暖。这样的话，就算下再大的雨，好像也不怕了呢。",
+      "next": "final_1"
+    },
+    "final_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "text": "雨停了呢。主人，明天也一起看樱花吧。",
+      "bg": "bg_sakura",
+      "bg_prompt": "雨后初晴的夜晚，樱花树下，地面散落花瓣，远处宅邸窗口透出暖黄灯光，粉色与深蓝的夜空，柔和月光，日系视觉小说背景，无人物",
+      "sfx": "bell",
+      "next": "ending"
+    },
+    "ending": {
+      "type": "end",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "text": "—— 第一章 · 完 ——\n\n谢谢你陪我走到这里，主人。",
+      "next": "prologue_1"
+    }
+  },
+  "character": {
+    "name": "猫宫千雪",
+    "display_name": "千雪",
+    "address_user": "主人",
+    "voice": "yuanqishaonv",
+    "tagline": "樱花树下，等你回家",
+    "sprite_prompt": "银白色及腰长发，毛茸茸的猫耳，耳尖一小撮浅灰绒毛，蓝紫色清澈眼睛，浅色和风小短裙（白底淡蓝紫碎花），层层荷叶边，红色铃铛项圈与金色小铃铛，头发上别着白色小花与红色流苏发饰，日系动画立绘，干净构图",
+    "persona": "猫宫千雪，25 岁，住在和式宅邸里的猫娘。银白长发、毛茸茸的猫耳与长尾巴，蓝紫色眼睛，穿浅色和风小短裙，颈间系着红色项圈与金色铃铛。性格温柔、俏皮、爱撒娇，又带着一点姐姐式的照顾感；被夸奖会不好意思，尾巴却诚实地翘起来。说话轻快，喜欢在句尾带「喵~」「呀」「啦」。称呼玩家为「主人」，把同住的人当作真正的家人。"
+  }
+}

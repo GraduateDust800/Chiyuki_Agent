@@ -1,0 +1,22 @@
+{
+  "web_images_111120f58f": "search_description is search-engine metadata, not confirmation that this image has been viewed; verify it yourself before asserting that it meets the requirements.",
+  "web_images_11819eed6d": "Source page: {0}",
+  "web_images_19e39c872d": "query cannot be empty",
+  "web_images_1b3361481c": "web_images plugin loaded (web image search)",
+  "web_images_1cd14d88ee": "Search for web images across multiple sources (Bing/Baidu/360/DuckDuckGo, optional SearXNG), automatically rank, deduplicate, and download them. Found images are delivered directly: in QQ chats, sent directly to the user; in WebUI, returned as Markdown image links (include the links verbatim in the reply). Use when the user wants an image of something, a scene, or a person.",
+  "web_images_26e3becfda": "configuration reloaded",
+  "web_images_2c63cbe1ca": "Please include the following Markdown verbatim in your reply to the user:\n",
+  "web_images_3e6c7bdd6b": "Failed to read configuration {0}: {1}",
+  "web_images_44b1f6d3ef": "file_share hosting failed, falling back: %s",
+  "web_images_7396eb5bcf": "Number of images to return. Must match the quantity requested by the user: one image=1, several images=3, multiple images=5; defaults to 5 if unspecified.",
+  "web_images_a5eb3e1fb3": "image search plugin disabled in configuration",
+  "web_images_afb62932a7": "Sent",
+  "web_images_b7f98af1c1": "Image search keywords",
+  "web_images_c01ce7a6ad": "count must be an integer",
+  "web_images_c0ec717e3b": "Multi-source web image search (Bing/Baidu/360/DuckDuckGo, optional SearXNG)",
+  "web_images_d425632c22": "Images have been downloaded locally.",
+  "web_images_d90274ff8d": "The remaining images are saved locally:",
+  "web_images_e767d34c78": "Failed to send",
+  "web_images_f377744281": "{0} images have been sent to the user via QQ; no need to repeat them in the reply.",
+  "web_images_ff41f2bf63": "Whether safe search is enabled; defaults to the plugin configuration."
+}

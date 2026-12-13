@@ -1,0 +1,31 @@
+{
+    "dashboard_title": "Sub-Agents Dashboard",
+    "no_agents_title": "No Sub-Agents",
+    "no_agents_desc": "Sub-agents are created dynamically by the AI using the <code>create_sub_agent</code> tool.<br>They will appear here automatically.",
+
+    "system_prompt_label": "System Prompt",
+    "no_history": "No conversation history yet",
+    "task_label": "Task",
+    "response_label": "Response",
+    "thinking_label": "Thinking",
+    "streaming_label": "Streaming...",
+
+    "status_idle": "Idle",
+    "status_thinking": "Active",
+    "status_done": "Done",
+    "status_error": "Error",
+    "status_thinking_live": "Thinking...",
+
+    "turns_label": "{count} turns",
+    "complete_label": "Complete",
+
+    "btn_clear_history": "Clear conversation history",
+    "btn_close": "Close",
+
+    "connected": "Connected",
+    "disconnected": "Disconnected",
+    "agents_count": "agents",
+    "active_count": "active",
+
+    "brand_name": "Sub-Agents"
+}

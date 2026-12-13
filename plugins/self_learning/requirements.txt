@@ -1,0 +1,5 @@
+fastapi>=0.100.0
+uvicorn>=0.20.0
+pyyaml
+# 黑话统计分词（Chiyuki 核心已依赖，这里显式声明以便独立部署）
+jieba>=0.42.1

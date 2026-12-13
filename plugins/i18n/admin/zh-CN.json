@@ -1,0 +1,16 @@
+{
+  "admin_016007133a": "switch <ID|名称|序号>",
+  "admin_0c566552a0": "[命令名]",
+  "admin_1495b5cc6c": "用法：/history [页码] [每页条数]",
+  "admin_1877dc5152": "查看完整系统提示词（含插件注入）",
+  "admin_22ef35e634": "new [名称]",
+  "admin_286892a54d": "不带参数按插件分组列出全部命令；带命令名查看该命令的详细用法。",
+  "admin_4989b5cf94": "管理",
+  "admin_538558284c": "[页码] [每页条数]",
+  "admin_594e4aebe8": "用法：/session list | id | switch <ID|名称|序号> | new [名称] | delete <ID|名称|序号>",
+  "admin_81607379d2": "delete <ID|名称|序号> | rm | del",
+  "admin_82a4f6a653": "[名称或ID]",
+  "admin_ca366e1839": "用法：/stop",
+  "admin_edbf41728b": "/session new 新话题",
+  "admin_f03f3f13d9": "用法：/persona [名称或ID]"
+}

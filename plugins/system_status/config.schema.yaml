@@ -1,0 +1,50 @@
+title: 系统状态
+description: |
+  管理员 /status 命令：报告消息适配器、运行时、系统资源、用量与远程宿主。
+  结果直接作为一条文本发送，不经过模型，也不会触发工具调用。
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 插件总开关。关闭后不注册 /status（配置热重载立即生效）。
+  sections:
+    type: array
+    items: {type: string}
+    default: [adapters, runtime, system, usage, remote]
+    description: |
+      报告包含的区块，按书写顺序输出。可用：
+      adapters（消息适配器）、runtime（运行时）、system（系统资源）、
+      usage（用量）、remote（远程插件宿主）。
+  max_chars:
+    type: number
+    default: 2000
+    description: |
+      单条报告的最大字符数，超出后截断并注明。
+      QQ 的分段长度默认 1200，想让 /status 始终是一条消息可调到 1200 以内。
+  include_paths:
+    type: boolean
+    default: false
+    description: 是否显示工作区 / 日志文件 / 项目目录等本机路径。
+  usage_window_seconds:
+    type: number
+    default: 86400
+    description: 用量统计窗口（秒），默认最近 24 小时。
+  probe_onebot:
+    type: boolean
+    default: true
+    description: |
+      是否让 QQ 适配器主动调用 OneBot 的 get_status / get_version_info
+      查询实时状态。关闭后只报告 WebSocket 连接层状态。
+  adapter_hook:
+    type: boolean
+    default: true
+    description: |
+      是否收集 system:status:adapters 钩子，让其它前端 / 插件上报自身状态。
+      钩子返回 {name, state, detail}，state 可为 online / idle / offline / unknown。
+  extra_adapter_plugins:
+    type: array
+    items: {type: string}
+    default: []
+    description: |
+      额外把哪些插件当作消息适配器检查（插件对象需提供 status() 方法）。
+      内置已自动识别 qq_adapter / web_ui。

@@ -1,0 +1,31 @@
+{
+    "dashboard_title": "子代理仪表盘",
+    "no_agents_title": "暂无子代理",
+    "no_agents_desc": "子代理由 AI 通过 <code>create_sub_agent</code> 工具动态创建。<br>它们将自动显示在此处。",
+
+    "system_prompt_label": "系统提示词",
+    "no_history": "暂无对话历史",
+    "task_label": "任务",
+    "response_label": "回复",
+    "thinking_label": "思考中",
+    "streaming_label": "流式输出中...",
+
+    "status_idle": "空闲",
+    "status_thinking": "活跃",
+    "status_done": "完成",
+    "status_error": "错误",
+    "status_thinking_live": "思考中...",
+
+    "turns_label": "{count} 轮对话",
+    "complete_label": "已完成",
+
+    "btn_clear_history": "清除对话历史",
+    "btn_close": "关闭",
+
+    "connected": "已连接",
+    "disconnected": "已断开",
+    "agents_count": "个代理",
+    "active_count": "个活跃",
+
+    "brand_name": "子代理"
+}

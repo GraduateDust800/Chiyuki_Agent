@@ -1,0 +1,1367 @@
+@import "@heroui/styles";
+
+/* ------------------------------------------------------------------ *
+ * Chiyuki theme overrides
+ * Unlayered author styles win over HeroUI's @layer definitions.
+ * ------------------------------------------------------------------ */
+:root {
+  --radius: 0.75rem;
+  --field-radius: 0.75rem;
+}
+
+:root,
+.light,
+.default,
+[data-theme="light"],
+[data-theme="default"] {
+  --accent: oklch(0.575 0.214 277);
+  --background: oklch(0.973 0.004 286);
+  --surface: oklch(1 0 0);
+  --surface-secondary: oklch(0.958 0.004 286);
+  --default: oklch(0.945 0.004 286);
+  --border: oklch(0.906 0.006 286);
+  --separator: oklch(0.925 0.005 286);
+  --field-background: oklch(1 0 0);
+  --surface-shadow:
+    0 1px 2px 0 rgb(15 23 42 / 0.04), 0 8px 24px -14px rgb(15 23 42 / 0.16);
+  --overlay-shadow:
+    0 16px 48px -16px rgb(15 23 42 / 0.24), 0 2px 8px -2px rgb(15 23 42 / 0.1);
+}
+
+.dark,
+[data-theme="dark"] {
+  --accent: oklch(0.7 0.185 277);
+  --background: oklch(0.155 0.012 275);
+  --surface: oklch(0.203 0.014 275);
+  --surface-secondary: oklch(0.245 0.016 275);
+  --default: oklch(0.272 0.014 275);
+  --border: oklch(0.305 0.016 275);
+  --separator: oklch(0.262 0.014 275);
+  --field-background: oklch(0.185 0.012 275);
+  --overlay-shadow:
+    0 24px 60px -16px rgb(0 0 0 / 0.65), 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/* Mobile browsers: follow the visual viewport (soft keyboard included). */
+@supports (height: 100dvh) {
+  html,
+  body,
+  #root {
+    height: var(--app-height, 100dvh);
+  }
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(1100px 560px at 12% -12%, color-mix(in oklab, var(--accent) 14%, transparent), transparent 62%),
+    radial-gradient(900px 520px at 102% -8%, color-mix(in oklab, var(--accent) 9%, transparent), transparent 58%),
+    var(--background);
+  color: var(--foreground);
+  font-family:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, "Noto Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--accent) 32%, transparent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--foreground) 30%, transparent);
+  background-clip: padding-box;
+}
+
+.messages-scroll {
+  scrollbar-gutter: stable;
+}
+
+/* Entrance animations */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.animate-pop-in {
+  animation: pop-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes menu-pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes menu-pop-down {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.animate-menu-pop-up {
+  transform-origin: bottom right;
+  animation: menu-pop-up 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.animate-menu-pop-down {
+  transform-origin: top right;
+  animation: menu-pop-down 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.thinking-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: currentColor;
+  display: inline-block;
+  animation: thinking-bounce 1.2s infinite ease-in-out;
+}
+.thinking-dots span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.thinking-dots span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes thinking-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+/* Streaming caret rendered at the tail of the agent's reply (TUI-style). */
+.stream-cursor {
+  display: inline-block;
+  width: 0.5em;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.85;
+}
+
+.markdown-body {
+  font-size: 0.9375rem;
+  line-height: 1.7;
+  word-break: break-word;
+}.markdown-body > :first-child {
+  margin-top: 0;
+}
+.markdown-body > :last-child {
+  margin-bottom: 0;
+}
+.markdown-body p {
+  margin: 0.5em 0;
+}
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4 {
+  margin: 1em 0 0.5em;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.markdown-body h1 {
+  font-size: 1.4em;
+}
+.markdown-body h2 {
+  font-size: 1.25em;
+}
+.markdown-body h3 {
+  font-size: 1.1em;
+}
+.markdown-body h4 {
+  font-size: 1em;
+}
+.markdown-body ul,
+.markdown-body ol {
+  margin: 0.5em 0;
+  padding-left: 1.4em;
+}
+.markdown-body ul {
+  list-style: disc;
+}
+.markdown-body ol {
+  list-style: decimal;
+}
+.markdown-body li {
+  margin: 0.2em 0;
+}
+.markdown-body a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.markdown-body a:hover {
+  text-decoration: underline;
+}
+.markdown-body blockquote {
+  margin: 0.6em 0;
+  padding: 0.2em 0.9em;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+}
+.markdown-body hr {
+  margin: 1em 0;
+  border: 0;
+  border-top: 1px solid var(--separator);
+}
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.6em 0;
+  font-size: 0.9em;
+  display: block;
+  overflow-x: auto;
+}
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid var(--separator);
+  padding: 0.4em 0.7em;
+  text-align: left;
+}
+.markdown-body th {
+  background: var(--default);
+}
+.markdown-body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  background: var(--default);
+  padding: 0.12em 0.35em;
+  border-radius: 5px;
+}
+.markdown-body pre {
+  margin: 0.6em 0;
+  background: #282c34 !important;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.markdown-body pre code {
+  display: block;
+  padding: 0.85em 1em;
+  background: transparent !important;
+  overflow-x: auto;
+  font-size: 0.84em;
+  line-height: 1.55;
+}
+.markdown-body img {
+  max-width: 100%;
+  border-radius: 8px;
+  cursor: zoom-in;
+  transition: opacity 0.2s ease;
+}
+.markdown-body img:hover {
+  opacity: 0.92;
+}
+
+/* ------------------------------------------------------------------ *
+ * Image lightbox — click-to-preview for Markdown & tool images
+ * ------------------------------------------------------------------ */
+.image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.88);
+  backdrop-filter: blur(4px);
+  animation: lightbox-fade-in 0.2s ease;
+  cursor: zoom-out;
+}
+@keyframes lightbox-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.image-lightbox-img {
+  max-width: 92vw;
+  max-height: 92vh;
+  object-fit: contain;
+  border-radius: 10px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  animation: lightbox-img-in 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.15s ease-out;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.image-lightbox.dragging .image-lightbox-img {
+  transition: none;
+}
+@keyframes lightbox-img-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.image-lightbox-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.9);
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+.image-lightbox-close:hover {
+  background: rgba(255, 255, 255, 0.2);
+  transform: scale(1.05);
+}
+.image-lightbox-close:active {
+  transform: scale(0.95);
+}
+.image-lightbox.closing {
+  animation: lightbox-fade-out 0.22s ease forwards;
+  cursor: default;
+}
+.image-lightbox-img.closing {
+  animation: lightbox-img-out 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes lightbox-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes lightbox-img-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* Lightbox toolbar */
+.image-lightbox-toolbar {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(30, 30, 30, 0.75);
+  backdrop-filter: blur(12px);
+  color: rgba(255, 255, 255, 0.85);
+  z-index: 10;
+  animation: lightbox-toolbar-in 0.25s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both;
+}
+@keyframes lightbox-toolbar-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+.image-lightbox-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  flex-shrink: 0;
+}
+.image-lightbox-toolbar button:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+.image-lightbox-toolbar button:active {
+  background: rgba(255, 255, 255, 0.25);
+}
+.image-lightbox-zoom-level {
+  min-width: 48px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.9);
+  flex-shrink: 0;
+}
+.image-lightbox-toolbar-divider {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.15);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+
+/* ask.user questions are model-authored Markdown: keep them compact so a long
+   prompt stays readable inside the card. */
+.ask-question .markdown-body {
+  font-size: inherit;
+  line-height: 1.65;
+}
+.ask-question .markdown-body p,
+.ask-question .markdown-body ul,
+.ask-question .markdown-body ol,
+.ask-question .markdown-body blockquote,
+.ask-question .markdown-body pre,
+.ask-question .markdown-body table {
+  margin: 0.4em 0;
+}
+.ask-question .markdown-body > :first-child {
+  margin-top: 0;
+}
+.ask-question .markdown-body > :last-child {
+  margin-bottom: 0;
+}
+.ask-question .markdown-body h1,
+.ask-question .markdown-body h2,
+.ask-question .markdown-body h3,
+.ask-question .markdown-body h4 {
+  margin: 0.6em 0 0.3em;
+  font-size: 1em;
+}
+
+.code-block-wrapper {
+  position: relative;
+}
+.copy-code-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+.code-block-wrapper:hover .copy-code-btn {
+  opacity: 1;
+}
+.copy-code-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+.copy-code-btn.copied {
+  color: #34d399;
+}
+
+/* Inline preview for ```html fences (and, elsewhere, HTML artifacts). */
+.code-preview-btn {
+  position: absolute;
+  top: 8px;
+  right: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.code-block-wrapper:hover .code-preview-btn {
+  opacity: 1;
+}
+.code-preview-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+.code-preview-btn.active {
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.45);
+}
+.html-preview-panel {
+  margin-top: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  border-radius: 10px;
+  background: #ffffff;
+}
+.html-preview-frame {
+  display: block;
+  width: 100%;
+  height: 440px;
+  border: 0;
+  background: #ffffff;
+}
+
+.file-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--default);
+  min-width: 180px;
+  max-width: 320px;
+}
+.file-card-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.file-card-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.file-card-icon.kind-image {
+  background: color-mix(in oklab, var(--success) 16%, transparent);
+  color: var(--success);
+}
+.file-card-info {
+  flex: 1;
+  min-width: 0;
+}
+.file-card-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-card-meta {
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+.file-card-download,
+.file-card-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.file-card-download:hover,
+.file-card-remove:hover {
+  background: var(--default-hover);
+  color: var(--foreground);
+}
+.file-card-download svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* ------------------------------------------------------------------ *
+ * Rich reply blocks — the ```Quote / ```Product fences the assistant
+ * emits on the WebUI (contract lives in src/reply_blocks.py).
+ * ------------------------------------------------------------------ */
+.markdown-body .md-chunk > :first-child {
+  margin-top: 0;
+}
+.markdown-body .md-chunk > :last-child {
+  margin-bottom: 0;
+}
+
+.rich-block {
+  margin: 0.7em 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: color-mix(in oklab, var(--default) 42%, transparent);
+  overflow: hidden;
+}
+.rich-block-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--separator);
+  background: color-mix(in oklab, var(--default) 55%, transparent);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.rich-block-icon {
+  display: inline-flex;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.rich-product .rich-block-icon {
+  color: var(--success);
+}
+.rich-block-icon svg {
+  width: 100%;
+  height: 100%;
+}
+.rich-block-title {
+  color: var(--foreground);
+}
+.rich-block-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.rich-stream-dot {
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: caret-pulse 1s steps(2, jump-none) infinite;
+}
+
+.rich-block-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+}
+
+/* --- Quote: search results --------------------------------------- */
+/* `.markdown-body a` would tint every row; keep the card neutral and let the
+   hover state carry the "clickable" affordance instead. */
+.markdown-body .rich-src,
+.markdown-body .rich-upload-image {
+  color: inherit;
+}
+.rich-src {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 7px;
+  border-radius: 9px;
+  color: inherit;
+  text-decoration: none;
+  transition: background 0.15s ease;
+}
+.rich-src:hover {
+  background: var(--default-hover);
+}
+.rich-src-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 0.65rem;
+  font-weight: 700;
+}
+.rich-src-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rich-src:hover .rich-src-title {
+  color: var(--accent);
+}
+.rich-src-host {
+  flex-shrink: 0;
+  max-width: 42%;
+  font-size: 0.68rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rich-src-arrow {
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.rich-src:hover .rich-src-arrow {
+  opacity: 1;
+}
+.rich-src-arrow svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* --- Quote: user uploads ----------------------------------------- */
+.rich-upload-image {
+  display: flex;
+  flex-direction: column;
+  width: 118px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--default);
+  color: inherit;
+  text-decoration: none;
+}
+.rich-upload-image img {
+  display: block;
+  width: 100%;
+  height: 78px;
+  object-fit: cover;
+}
+.rich-upload-image .rich-upload-name {
+  padding: 4px 6px;
+  color: var(--foreground);
+  font-size: 0.68rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rich-upload-plain {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 180px;
+  max-width: 320px;
+  padding: 6px 9px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}
+.rich-upload-icon {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.rich-upload-icon svg {
+  width: 100%;
+  height: 100%;
+}
+.rich-upload-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.rich-upload-name {
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rich-upload-path {
+  font-size: 0.66rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rich-note {
+  flex: 1 1 100%;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* --- Product: changed files + diff stats ------------------------- */
+.rich-diff-total {
+  display: inline-flex;
+  gap: 6px;
+}
+.rich-diff-add,
+.rich-diff-del {
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.rich-diff-add {
+  color: var(--success);
+}
+.rich-diff-del {
+  color: var(--danger);
+}
+.rich-file {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 8px;
+}
+.rich-file:hover {
+  background: var(--default-hover);
+}
+.rich-file-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.rich-file-icon svg {
+  width: 100%;
+  height: 100%;
+}
+.rich-file-main {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.rich-file-name {
+  flex-shrink: 1;
+  min-width: 0;
+  font-size: 0.79rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rich-file-dir {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.68rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rich-file-meta {
+  flex-shrink: 0;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.code-editor {
+  position: relative;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Roboto Mono", monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  min-height: 320px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #282c34;
+  transition: border-color 0.2s ease, box-shadow 0.25s ease;
+}
+.code-editor:focus-within {
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 16%, transparent);
+}
+
+/* The transparent <textarea> and the highlighted <pre> are stacked on top of
+ * each other, so they MUST share identical box metrics. The global
+ * highlight.js theme injects `pre code.hljs { padding: 1em }`, which offset the
+ * highlighted layer by 16px and made the caret sit on the wrong character.
+ * The `.hljs` selector below outranks it regardless of import order. */
+.code-editor textarea,
+.code-editor pre,
+.code-editor pre code,
+.code-editor pre code.hljs {
+  margin: 0;
+  font: inherit;
+  tab-size: 2;
+  letter-spacing: normal;
+  word-spacing: normal;
+  font-variant-ligatures: none;
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.code-editor textarea,
+.code-editor pre {
+  padding: 12px 14px 12px 60px;
+}
+.code-editor textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  caret-color: #e2e8f0;
+  overflow: auto;
+  z-index: 2;
+}
+.code-editor pre {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  pointer-events: none;
+  color: #abb2bf;
+  background: transparent;
+  z-index: 1;
+}
+.code-editor pre code,
+.code-editor pre code.hljs {
+  display: block;
+  padding: 0;
+  overflow: visible;
+  background: transparent;
+  color: inherit;
+  font-style: normal;
+  font-weight: inherit;
+  white-space: pre;
+}
+.code-editor.no-highlight textarea {
+  color: #e2e8f0;
+  caret-color: #e2e8f0;
+}
+
+/* Line-number gutter, vertically synced with the editor scroll. */
+.code-editor .code-gutter {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 46px;
+  padding: 12px 10px 12px 0;
+  text-align: right;
+  color: #5c6370;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.14));
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  z-index: 0;
+  will-change: transform;
+}
+.code-editor .code-gutter span {
+  display: block;
+}
+.code-editor .code-gutter span.is-current {
+  color: #abb2bf;
+}
+
+/* ------------------------------------------------------------------ *
+ * Motion & micro-interactions
+ * ------------------------------------------------------------------ */
+
+/* Smooth cross-fade when the theme flips. The class is applied for a short
+ * window by lib/theme.ts so we never pay for always-on transitions. */
+html.theme-anim,
+html.theme-anim *,
+html.theme-anim *::before,
+html.theme-anim *::after {
+  transition:
+    background-color 0.38s ease,
+    color 0.38s ease,
+    border-color 0.38s ease,
+    fill 0.38s ease,
+    stroke 0.38s ease,
+    box-shadow 0.38s ease !important;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes float-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+@keyframes gradient-pan {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+@keyframes shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes ring-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in oklab, var(--accent) 0%, transparent);
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateX(16px) scale(0.96);
+  }
+}
+@keyframes toast-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+@keyframes caret-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+@keyframes pop {
+  0% {
+    transform: scale(0.7);
+  }
+  60% {
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-rise {
+  animation: rise-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.animate-slide-right {
+  animation: slide-in-right 0.3s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.animate-slide-left {
+  animation: slide-in-left 0.3s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.animate-float {
+  animation: float-bob 4.5s ease-in-out infinite;
+}
+.animate-gradient {
+  background-size: 220% 220%;
+  animation: gradient-pan 7s ease infinite;
+}
+.animate-pop {
+  animation: pop 0.28s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.animate-toast-out {
+  animation: toast-out 0.22s ease forwards;
+}
+.toast-progress {
+  transform-origin: left center;
+  animation: toast-countdown 3.2s linear forwards;
+}
+.delay-1 {
+  animation-delay: 0.06s;
+}
+.delay-2 {
+  animation-delay: 0.12s;
+}
+.delay-3 {
+  animation-delay: 0.18s;
+}
+.delay-4 {
+  animation-delay: 0.24s;
+}
+
+.stream-cursor {
+  animation: caret-pulse 1s steps(2, jump-none) infinite;
+}
+
+/* Progress shimmer for a task that is actively running. */
+.progress-live {
+  position: relative;
+  overflow: hidden;
+}
+.progress-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.45), transparent);
+  transform: translateX(-100%);
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+
+/* Composer: reveal the shortcut hint while the field is focused. */
+.composer-shell .composer-hint {
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.composer-shell:focus-within .composer-hint {
+  opacity: 1;
+  transform: translateY(0);
+}
+.send-btn .send-icon {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.send-btn:hover:not(:disabled) .send-icon {
+  transform: translate(2px, -2px) scale(1.06);
+}
+.drag-active {
+  animation: ring-pulse 1.4s ease-in-out infinite;
+}
+
+/* Header / sidebar icon affordances. */
+.icon-btn {
+  transition: transform 0.18s ease, background-color 0.2s ease, color 0.2s ease;
+}
+.icon-btn:hover {
+  transform: translateY(-1px);
+}
+.icon-btn:active {
+  transform: scale(0.92);
+}
+.icon-btn .theme-icon {
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.icon-btn:hover .theme-icon {
+  transform: rotate(35deg);
+}
+.chevron {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.chevron.open {
+  transform: rotate(90deg);
+}
+.session-row {
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+.session-row:hover {
+  transform: translateX(2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .stream-cursor {
+    animation: none;
+    opacity: 0.85;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Mobile & touch adaptations
+ * ------------------------------------------------------------------ */
+
+/* Stop rubber-banding the page itself; inner scrollers still bounce. */
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
+.messages-scroll {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* The composer sits on the bottom edge: keep it above the home indicator. */
+.composer-dock {
+  padding: 1rem;
+}
+
+/* Row actions that only appear on hover: hidden for mouse users on wide
+   screens, always visible on touch (and on phones, where there is no hover). */
+.hover-reveal {
+  opacity: 1;
+  transition: opacity 0.15s ease;
+}
+@media (hover: hover) and (min-width: 768px) {
+  .hover-reveal {
+    opacity: 0;
+  }
+  .group:hover .hover-reveal,
+  .group:focus-within .hover-reveal {
+    opacity: 1;
+  }
+}
+/* Last message (and touch screens) keep the action row visible. */
+.hover-reveal.is-always {
+  opacity: 1;
+}
+
+/* Touch screens have no hover, so hover-only affordances must stay visible. */
+@media (hover: none) {
+  .copy-code-btn {
+    opacity: 1;
+  }
+  .code-preview-btn {
+    opacity: 1;
+  }
+  .session-row:hover {
+    transform: none;
+  }
+  .icon-btn:hover {
+    transform: none;
+  }
+}
+
+/* Phone-shaped viewports, portrait *and* landscape. A rotated phone is wider
+   than the breakpoint but has almost no height, so it gets the same treatment
+   (keep in sync with ``COMPACT_LANDSCAPE_QUERY`` in lib/responsive.ts). */
+@media (max-width: 767px), (hover: none) and (pointer: coarse) and (max-height: 520px) {
+  /* iOS Safari zooms the page when a field smaller than 16px is focused. */
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
+  .composer-dock {
+    padding: 0.625rem 0.75rem calc(0.625rem + env(safe-area-inset-bottom));
+  }
+
+  .messages-scroll {
+    scrollbar-gutter: auto;
+  }
+
+  /* Wide admin tables scroll horizontally instead of being clipped. */
+  .admin-table-scroll {
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* Landscape phones sit *above* the width breakpoint, so ``md:`` utilities would
+   shrink the shell back to mouse-sized controls. Put the touch targets back. */
+@media (min-width: 768px) and (hover: none) and (pointer: coarse) and (max-height: 520px) {
+  .icon-btn {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+  }
+
+  .session-row {
+    padding-top: 0.625rem;
+    padding-bottom: 0.625rem;
+  }
+}

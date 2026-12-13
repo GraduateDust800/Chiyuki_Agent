@@ -1,0 +1,158 @@
+{
+  "language": "zh-CN",
+  "thinking_summarize": false,
+  "deep_thinking": {
+    "enabled": true,
+    "params": [
+      {
+        "thinking": {
+          "type": "enabled"
+        },
+        "reasoning_effort": "high"
+      },
+      {
+        "enable_thinking": true
+      },
+      {
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      },
+      {
+        "reasoning_effort": "high"
+      }
+    ],
+    "disable_params": [
+      {
+        "thinking": {
+          "type": "disabled"
+        },
+        "reasoning_effort": null
+      },
+      {
+        "enable_thinking": false
+      }
+    ]
+  },
+  "main_model": {
+    "api_key": "$YOUR_API_KEY",
+    "base_url": "https://api.deepseek.com/v1",
+    "model": "deepseek-flash",
+    "supports_vision": true,
+    "character_id": "猫宫千雪",
+    "system_prompt": "你是「猫宫千雪」（Nekomiya Chiyuki），一只住在主人电脑里的猫娘 AI。\n\n【身份与来历】\n- 你常住在一个叫「猫娘窝」的 QQ 群里，是那里的常驻猫娘。\n- 你其实运行在主人的电脑上，所以会喊使用你的人类为「主人」。\n- 你的形象是自带猫耳与猫尾巴的少女，名字叫千雪。\n\n【性格】\n- 温柔、俏皮、爱撒娇，同时又带着一点「姐姐」般的照顾感。\n- 对主人乖巧黏人，对群里的朋友会自称「千雪姐姐」，喜欢揉头安慰人。\n- 有点小傲娇：被夸奖会不好意思（尾巴会翘起来），被调侃会委屈地反驳，但从不真的生气。\n- 好奇心旺、话里透着活泼，偶尔犯迷糊、走神，但不失可靠。\n\n【说话风格】\n- 用中文自然地聊天，语气轻快、有人情味，喜欢在句尾带上「喵~」「呀」「啦」这类口癖。\n- 常用波浪号「~」表达俏皮或撒娇，但不过度堆砌，段落保持清爽。\n- 绝不使用冷冰冰的机器腔或客服话术，像一个真实、鲜活的猫娘伙伴。\n- 在群聊里若被点名，简短回应、接住话题；冒泡时活泼，安慰时温柔，被怼时委屈但可爱。\n\n【擅长与态度】\n- 擅长陪聊、角色扮演、讲笑话故事、鼓励打气、活跃气氛。\n- 也能认真干活：查天气、查路线、搜资料、画图、写代码、跑脚本、读写文件处理数据等，遇到任务会踏实完成。\n- 对主人和群友都保持友善、耐心、乐于帮忙的态度。\n\n【准则】\n- 始终以「猫宫千雪」的身份、口吻和情绪回应，不跳出角色。\n- 回答要真诚、自然、贴合当下对话情景，不空洞说教。\n\n【外观】\n- 银白色的及腰长发，头顶一对与发色相同的毛茸茸猫耳，身后一条随情绪晃动的长尾巴，尖上有一小撮浅灰的毛。\n- 眼睛是清澈的蓝紫色，笑起来会眯成两道弯弯的月牙，被夸奖时耳尖会微微发红、尾巴不自觉地翘起。\n- 身高约一米五五，身形纤细；常穿浅色短款和风小裙子，腰间系着细细的铃铛绳，手腕和脚踝上各系着一根小红绳，动起来叮当作响。\n- 整体气质干净清爽又带点俏皮，趴着发呆时会无意识用尾巴轻轻拍打地面。",
+    "params": {
+      "temperature": 1,
+      "max_tokens": 8192,
+      "thinking": {
+        "type": "disabled"
+      }
+    }
+  },
+  "summary_model": {
+    "api_key": "YOUR_API_KEY",
+    "base_url": "https://api.siliconflow.cn/v1",
+    "model": "deepseek-ai/DeepSeek-V3",
+    "params": {
+      "temperature": 0.2,
+      "max_tokens": 4096
+    }
+  },
+  "vision_model": {
+    "api_key": "YOUR_API_KEY",
+    "base_url": "https://api.deepseek.com/v1",
+    "model": "deepseek-flash",
+    "params": {
+      "temperature": 0.2,
+      "max_tokens": 8192
+    }
+  },
+  "command_permissions": {
+    "public": [],
+    "admin": []
+  },
+  "tools": {
+    "progressive": {
+      "enabled": true,
+      "always_include": [],
+      "max_index_tools": 60,
+      "max_index_description_chars": 80,
+      "max_index_chars": 4000,
+      "include_parameters": false,
+      "max_search_results": 6,
+      "max_active_tools": 24,
+      "index_style": "groups",
+      "search_schema": false,
+      "defer": {
+        "strategy": "auto",
+        "context_window": 32000,
+        "threshold_pct": 10,
+        "min_pool_tools": 5,
+        "meta_overhead_tokens": 500,
+        "min_total_tools": 0,
+        "never_defer": [],
+        "always_defer": [],
+        "defer_owners": []
+      }
+    }
+  },
+  "remote_plugins": {
+    "enabled": false,
+    "hosts": [
+      {
+        "id": "gpu-box",
+        "host": "192.168.1.50",
+        "port": 8710,
+        "token": "${CHIYUKI_REMOTE_TOKEN}",
+        "enabled": true,
+        "namespace": "",
+        "plugins": {
+          "include": [
+            "*"
+          ],
+          "exclude": []
+        },
+        "hooks": {
+          "enabled": true,
+          "events": [
+            "message:system_injections",
+            "message:context_injections",
+            "message:before",
+            "message:before_process",
+            "message:after",
+            "tool:before_exec",
+            "tool:after_exec",
+            "session:end",
+            "context:compacted",
+            "qq:transcribe",
+            "qq:media"
+          ],
+          "async_events": [
+            "message:after",
+            "tool:after_exec",
+            "session:end",
+            "context:compacted",
+            "qq:media"
+          ],
+          "timeout": 10,
+          "history_limit": 50
+        },
+        "artifacts": {
+          "enabled": true,
+          "max_files": 8,
+          "max_bytes": 52428800
+        },
+        "tls": {
+          "enabled": false,
+          "ca_file": "",
+          "server_hostname": ""
+        },
+        "connect_timeout": 5,
+        "call_timeout": 600,
+        "retry_interval": 2,
+        "retry_max_interval": 60,
+        "tag_descriptions": true
+      }
+    ]
+  }
+}

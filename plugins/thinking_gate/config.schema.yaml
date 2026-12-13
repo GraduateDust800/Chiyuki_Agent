@@ -1,0 +1,239 @@
+title: 深度思考门控
+description: |
+  用另一个 LLM 判断当前问题是否需要深度思考，并按需向主模型请求体注入
+  thinking / enable_thinking / reasoning_effort 等参数。
+
+  启用需要两个开关同时为 true：
+  1. 本插件配置里的 enabled（深度思考可开关）；
+  2. config.json 里的 deep_thinking.enabled（核心总开关）。
+
+  思考参数优先读本文件的 thinking_params，其次读 config.json 的
+  deep_thinking.params；平台不支持某个写法时会自动尝试下一组（HTTP 400/422）。
+
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: |
+      深度思考可开关（插件侧）。仅当 config.json 的 deep_thinking.enabled
+      也为 true 时才会启用判定；任一开关为 false 都不注入思考参数。
+  debug:
+    type: boolean
+    default: false
+    description: 在日志里打印每次判定结果和理由。
+
+  min_chars:
+    type: integer
+    default: 0
+    description: |
+      短于该长度的消息直接判定为「不需要思考」，不调用判定模型。
+      0 表示所有消息都交给判定模型。
+  always_think_patterns:
+    type: array
+    items: {type: string}
+    default: []
+    description: |
+      正则或子串列表；命中任一项时直接启用思考，跳过判定模型。
+      例如 ["证明", "为什么.*(原理|机制)", "debug"]。
+  never_think_patterns:
+    type: array
+    items: {type: string}
+    default: []
+    description: 正则或子串列表；命中任一项时直接不思考，跳过判定模型。
+  on_error:
+    type: string
+    default: disabled
+    description: |
+      判定模型失败时的策略：
+      disabled（默认，简单问题不思考）、enabled（失败也思考）、
+      inherit（沿用主模型 params 里的原设置）。
+  disable_when_not_needed:
+    type: boolean
+    default: true
+    description: |
+      判定为不需要思考时，是否显式写入关闭参数（会覆盖主模型 params 里的
+      thinking）。false 表示沿用主模型原设置。
+  auto_fallback:
+    type: boolean
+    default: true
+    description: |
+      本文件配置的候选被平台拒绝后，是否继续把 config.json 的
+      deep_thinking 候选和内置候选作为兜底。
+
+  classifier:
+    type: object
+    description: 负责判定的另一个 LLM；留空字段复用 summary_model。
+    fields:
+      base_url:
+        type: string
+        default: ""
+        description: OpenAI 兼容端点；留空复用 config.json 的 summary_model。
+      api_key:
+        type: string
+        default: ""
+        description: 留空复用 summary_model 的 api_key。
+      model:
+        type: string
+        default: ""
+        description: 留空复用 summary_model 的 model。
+      timeout:
+        type: number
+        default: 15
+        description: 判定请求超时（秒）。
+      temperature:
+        type: number
+        default: 0
+      max_tokens:
+        type: integer
+        default: 160
+      thinking:
+        type: boolean
+        default: false
+        description: |
+          是否允许判定模型自己先思考。默认关闭以降低延迟；端点不认 thinking
+          字段时会自动去掉重试。
+      max_input_chars:
+        type: integer
+        default: 4000
+        description: 送入判定模型的当前消息最大字符数。
+      history_messages:
+        type: integer
+        default: 4
+        description: 附带最近多少条对话作为判定背景；0 表示只看当前消息。
+      cache_seconds:
+        type: number
+        default: 30
+        description: 同一会话同一问题的判定缓存秒数；0 表示不缓存。
+      prompt:
+        type: string
+        default: ""
+        description: |
+          自定义判定提示词；留空使用内置提示词。自定义时必须要求模型只返回
+          {"need_thinking": true/false, "reason": "..."} 形式的 JSON。
+
+  thinking_params:
+    type: array
+    items: {type: object}
+    default:
+      - thinking: {type: enabled}
+        reasoning_effort: high
+      - enable_thinking: true
+      - chat_template_kwargs: {enable_thinking: true}
+      - reasoning_effort: high
+    description: |
+      判定需要思考时写入请求体的参数候选，按顺序尝试。
+      值为 null 表示从请求体中删除该键。留空并在 auto_fallback: true 时，
+      会使用 config.json 的 deep_thinking.params 和内置候选。
+  disable_params:
+    type: array
+    items: {type: object}
+    default:
+      - thinking: {type: disabled}
+        reasoning_effort: null
+      - enable_thinking: false
+    description: |
+      判定不需要思考时写入的关闭参数候选。null 表示删除主模型 params 里的
+      同名键（例如 reasoning_effort）。
+
+config_ui:
+  title: 深度思考门控
+  subtitle: 另一个 LLM 按需决定是否开启思考
+  icon: 🧠
+  layout: sections
+  columns: 2
+  sections:
+    - title: 开关
+      icon: 🔘
+      fields:
+        - key: enabled
+          type: switch
+          label: 深度思考可开关
+          help: 还需要 config.json 的 deep_thinking.enabled 为 true。
+        - key: debug
+          type: switch
+          label: 调试日志
+        - key: on_error
+          type: select
+          label: 判定失败策略
+          options:
+            - {value: disabled, label: 不思考}
+            - {value: enabled, label: 思考}
+            - {value: inherit, label: 沿用主配置}
+        - key: disable_when_not_needed
+          type: switch
+          label: 不需要时显式关闭思考
+        - key: auto_fallback
+          type: switch
+          label: 允许核心/内置参数兜底
+    - title: 判定模型
+      icon: 🤖
+      fields:
+        - key: classifier.base_url
+          type: text
+          label: API 地址
+          placeholder: 留空复用 summary_model
+          width: full
+        - key: classifier.api_key
+          type: password
+          label: API Key
+          placeholder: 留空复用 summary_model
+        - key: classifier.model
+          type: text
+          label: 模型名
+          placeholder: 留空复用 summary_model
+        - key: classifier.timeout
+          type: number
+          label: 超时
+          unit: 秒
+        - key: classifier.temperature
+          type: number
+          label: 温度
+        - key: classifier.max_tokens
+          type: number
+          label: 最大输出
+        - key: classifier.thinking
+          type: switch
+          label: 判定模型先思考
+        - key: classifier.max_input_chars
+          type: number
+          label: 最大输入字符
+        - key: classifier.history_messages
+          type: number
+          label: 附带历史条数
+        - key: classifier.cache_seconds
+          type: number
+          label: 判定缓存
+          unit: 秒
+        - key: classifier.prompt
+          type: textarea
+          label: 自定义判定提示词
+          width: full
+          rows: 6
+    - title: 触发规则
+      icon: 🎯
+      fields:
+        - key: min_chars
+          type: number
+          label: 最短判定长度
+        - key: always_think_patterns
+          type: tags
+          label: 强制思考匹配
+          width: full
+        - key: never_think_patterns
+          type: tags
+          label: 强制不思考匹配
+          width: full
+    - title: 思考参数
+      icon: 🧩
+      description: 优先读这里，其次读 config.json 的 deep_thinking。
+      fields:
+        - key: thinking_params
+          type: json
+          label: 启用思考参数候选
+          width: full
+          rows: 10
+        - key: disable_params
+          type: json
+          label: 关闭思考参数候选
+          width: full
+          rows: 8

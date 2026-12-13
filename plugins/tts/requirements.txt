@@ -1,0 +1,5 @@
+requests>=2.28
+# QQ 语音合成（SILK 编码）需要；缺省时回退到 MP3
+pilk>=0.2.4
+# 可选：DeepSeek WebSocket 流式合成（providers.deepseek.transport: websocket）
+websockets>=14

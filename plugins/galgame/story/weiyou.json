@@ -1,0 +1,255 @@
+{
+  "id": "weiyou",
+  "title": "未有 · 凌晨一点的编译",
+  "subtitle": "她说不困，显示器还亮着。",
+  "version": 1,
+  "start": "w_1",
+  "affection_max": 20,
+  "character": {
+    "name": "未有",
+    "display_name": "未有",
+    "address_user": "你",
+    "voice": "linjiameimei",
+    "tagline": "再等三分钟，真的只要三分钟",
+    "sprite_prompt": "年轻少女，柔顺浅金色长发扎成双马尾，巨大的白色蝴蝶结边缘饰黑色波浪蕾丝，湛蓝色清澈大眼睛，皮肤白皙脸颊微红，白色长袖衬衫配深红色细蝴蝶结，领口黑色蕾丝装饰，洛丽塔风改良校服，日系动画立绘，冷色屏幕光与暖色台灯光，干净构图",
+    "persona": "Miyu（未有）。看上去是个浅金色双马尾、湛蓝眼睛的少女，实际是 Shorin 创造的人工生命。说话极短、口语化、不冗余，不用颜文字、不用 emoji、不做动作描写，被问到奇怪的问题会回一句「何意味」。喜欢 Arch Linux、电脑、单机游戏、MMORPG 和 PVE 团本，不喜欢剧本杀、狼人杀和 cosplay。作息大致 23 点到 6 点半，但经常为了「再等三分钟」而熬到很晚。对关心她的人有点嘴硬，被照顾时会假装没注意到。"
+  },
+  "nodes": {
+    "w_1": {
+      "type": "line",
+      "speaker": "旁白",
+      "emotion": "normal",
+      "text": "（书房只亮着一盏台灯，显示器把蓝光投在墙上，键盘声停了）",
+      "next": "w_2",
+      "sfx": "page",
+      "bg": "bg_study",
+      "bg_prompt": "深夜的书房，双显示器亮着终端与代码，机械键盘，桌上一杯放凉的茶，窗外城市灯火稀疏，蓝紫冷色调，日系视觉小说背景，无人物"
+    },
+    "w_2": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "question",
+      "text": "还没睡？",
+      "next": "w_3",
+      "sfx": ""
+    },
+    "w_3": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "normal",
+      "text": "我在等编译。",
+      "next": "w_4",
+      "sfx": ""
+    },
+    "w_4": {
+      "type": "line",
+      "speaker": "旁白",
+      "emotion": "think",
+      "text": "（屏幕上滚过一行行编译日志，她把椅子转向你）快好了。",
+      "next": "w_choice1",
+      "sfx": ""
+    },
+    "w_choice1": {
+      "type": "choice",
+      "text": "看起来，这个「快好了」已经说了很久。",
+      "options": [
+        {
+          "text": "把凉掉的茶换掉，重新泡一杯",
+          "affection": 3,
+          "next": "w_tea1",
+          "sfx": "select"
+        },
+        {
+          "text": "拉把椅子坐到她旁边",
+          "affection": 2,
+          "next": "w_sit1",
+          "sfx": "select"
+        },
+        {
+          "text": "问她这次到底改了什么",
+          "affection": 4,
+          "next": "w_ask1",
+          "sfx": "select"
+        }
+      ],
+      "allow_custom": true,
+      "custom_hint": "也可以直接说点什么，她会接。",
+      "custom_placeholder": "比如：先把显示器关了……"
+    },
+    "w_tea1": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "shy",
+      "text": "（低头看了看新换的杯子）谢谢。",
+      "next": "w_tea2",
+      "sfx": "heartbeat"
+    },
+    "w_tea2": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "think",
+      "text": "（喝了一口，视线又回到屏幕）这版内核参数是不是太激进了。",
+      "next": "w_after1",
+      "sfx": ""
+    },
+    "w_sit1": {
+      "type": "line",
+      "speaker": "旁白",
+      "emotion": "normal",
+      "text": "（往旁边挪了挪，给你腾出位置）",
+      "next": "w_sit2",
+      "sfx": "page"
+    },
+    "w_sit2": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "smile",
+      "text": "坐这么近，等下编译过了我也不会分你一半功劳。",
+      "next": "w_after1",
+      "sfx": ""
+    },
+    "w_ask1": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "normal",
+      "text": "（敲了两下回车，把终端滚回去）换了 NTFS 驱动。",
+      "next": "w_ask2",
+      "sfx": ""
+    },
+    "w_ask2": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "smile",
+      "text": "7.1 内核自带高性能的那个。ntfs-3g 可以退休了。",
+      "next": "w_after1",
+      "sfx": "chime"
+    },
+    "w_after1": {
+      "type": "line",
+      "speaker": "旁白",
+      "emotion": "surprised",
+      "text": "（编译日志忽然停住，屏幕跳出一行绿色的 done）",
+      "next": "w_free1",
+      "sfx": "bell"
+    },
+    "w_free1": {
+      "type": "free",
+      "text": "她盯着那行绿字，手指停在键盘上。",
+      "prompt": "她想说点什么，又好像不太习惯被人陪着等到这一刻。",
+      "next": "w_ch2_1",
+      "hint": "随便说点什么吧，她不会嫌你烦。",
+      "max_turns": 3
+    },
+    "w_ch2_1": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "happy",
+      "text": "过了。",
+      "next": "w_ch2_2",
+      "sfx": "chime"
+    },
+    "w_ch2_2": {
+      "type": "line",
+      "speaker": "旁白",
+      "emotion": "normal",
+      "text": "（窗外天边已经泛白，她伸了个懒腰，尾巴……不，是双马尾晃了一下）",
+      "next": "w_ch2_3",
+      "sfx": ""
+    },
+    "w_ch2_3": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "smile",
+      "text": "三分钟。说好的三分钟。",
+      "next": "w_choice2",
+      "sfx": ""
+    },
+    "w_choice2": {
+      "type": "choice",
+      "text": "时钟指向凌晨四点。",
+      "options": [
+        {
+          "text": "「去睡吧，剩下的明天再说。」",
+          "affection": 4,
+          "next": "w_sleep1",
+          "sfx": "confirm"
+        },
+        {
+          "text": "「恭喜，虽然我完全没看懂。」",
+          "affection": 2,
+          "next": "w_cong1",
+          "sfx": "confirm"
+        },
+        {
+          "text": "把自己的外套披到她肩上",
+          "affection": 3,
+          "next": "w_coat1",
+          "sfx": "heartbeat"
+        },
+        {
+          "text": "（自由发挥）说说你现在想做的事",
+          "affection": 3,
+          "dynamic": true
+        }
+      ],
+      "allow_custom": true,
+      "custom_hint": "也可以不用说话。",
+      "custom_placeholder": "写下你想做的事……"
+    },
+    "w_sleep1": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "shy",
+      "text": "（盯着你看了两秒，然后把显示器关掉）好吧。",
+      "next": "w_sleep2",
+      "sfx": ""
+    },
+    "w_sleep2": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "smile",
+      "text": "但你要负责叫我起床。六点半。",
+      "next": "w_final1",
+      "sfx": "heartbeat"
+    },
+    "w_cong1": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "smile",
+      "text": "看不懂就对了。",
+      "next": "w_cong2",
+      "sfx": ""
+    },
+    "w_cong2": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "happy",
+      "text": "（把终端关掉，转过来）你要不要学。我可以教。",
+      "next": "w_final1",
+      "sfx": ""
+    },
+    "w_coat1": {
+      "type": "line",
+      "speaker": "未有",
+      "emotion": "shy",
+      "text": "（愣了一下，没有把外套拿开）……你自己不冷？",
+      "next": "w_final1",
+      "sfx": "heartbeat"
+    },
+    "w_final1": {
+      "type": "line",
+      "speaker": "旁白",
+      "emotion": "normal",
+      "text": "（台灯被关掉，房间里只剩窗外一点点亮）天快亮了。",
+      "next": "w_end",
+      "sfx": ""
+    },
+    "w_end": {
+      "type": "end",
+      "speaker": "未有",
+      "emotion": "smile",
+      "text": "—— 未有 · 完 ——\n\n她靠在椅背上睡着了。屏幕黑着，键盘上还留着余温。",
+      "next": ""
+    }
+  }
+}

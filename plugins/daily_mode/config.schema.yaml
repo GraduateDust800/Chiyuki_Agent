@@ -1,0 +1,189 @@
+title: 日常模式
+description: |
+  注册「日常」模式：角色扮演 / 纯聊天，只保留聊天侧插件和搜索、MCP 查证工具，
+  不注入任何 Agent 任务框架提示。
+
+  本文件控制这个模式暴露哪些插件和工具：
+  * plugins / tool_plugins 是白名单，留空表示「使用内置默认」；
+  * extra_plugins / extra_tool_plugins 用于在最终列表后追加一项，
+    不想重抄整份白名单时用它们；
+  * tool_plugins 写成 null 表示不限制工具来源。
+
+  注意：模式白名单同时决定插件的钩子是否运行。例如 tts 的「每条回复自动朗读」
+  走的是 message:after / qq:reply_sent 钩子，把 tts 从 plugins 里删掉，
+  日常模式就不会自动发语音了。
+
+  改完在 WebUI 插件页重载 daily_mode（或重启）即可生效；
+  「陪伴」模式（waifu_mode）默认继承这里的列表，所以改这里会同时影响两个模式。
+
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 是否注册「日常」模式。false 时插件加载后直接跳过，模式列表里不再出现日常。
+  plugins:
+    type: array
+    items: {type: string}
+    default:
+      - Time
+      - long_term_memory
+      - self_learning
+      - anthropomorphic
+      - stickers
+      - silent_treatment
+      - voice_recognition
+      - tts
+      - qq_adapter
+      - web_ui
+      - context_compactor
+      - thinking_gate
+      - web_search
+      - web_images
+      - fetch_url
+      - mcp_bridge
+      - admin
+      - image_gen
+      - knowledge_base
+      - system_status
+    description: |
+      允许在该模式运行的插件名（插件目录名，如 qq_adapter / tts / web_search）。
+      留空 = 使用默认列表。不在列表里的插件既不加载工具，钩子也不会运行。
+  extra_plugins:
+    type: array
+    items: {type: string}
+    default: []
+    description: 追加到 plugins 之后的插件名，用于临时多开一个插件而不重抄列表。
+  tool_plugins:
+    type: array
+    items: {type: string}
+    default:
+      - web_search
+      - web_images
+      - fetch_url
+      - mcp_bridge
+      - qq_adapter
+      - silent_treatment
+      - image_gen
+      - knowledge_base
+    description: |
+      只把这些插件提供的工具放进请求的 tools 列表（例如联网搜索 / MCP）。
+      留空 = 使用默认列表；写成 null = 不限制来源（等价于全部工具，慎用）。
+      想额外开放某个插件的工具时，用它更安全：extra_tool_plugins。
+  extra_tool_plugins:
+    type: array
+    items: {type: string}
+    default: []
+    description: 追加到 tool_plugins 之后的插件名，例如想临时开放 todo 或 skills 的工具。
+  inline_tools:
+    type: boolean
+    default: true
+    description: |
+      true = 白名单里的工具直接写进请求的 tools 列表。false = 走渐进式披露
+      （只给 load_tools），聊天/扮演场景里模型通常不会主动加载，一般别关。
+  persona_only:
+    type: boolean
+    default: true
+    description: |
+      true = 系统提示词只包含角色设定和本模式提示词，不含 Agent 框架说明
+      （身份、环境、工作区、工具指南等）。false = 使用默认完整框架提示词。
+  system_injections:
+    type: boolean
+    default: false
+    description: |
+      是否允许插件往系统提示词里追加任务类内容。日常模式默认关闭，
+      避免上下文压缩等插件把工作区摘要塞进陪聊。
+  guidance_injections:
+    type: boolean
+    default: true
+    description: |
+      是否允许插件提供「聊天用法提示」（例如回复如何分段、有哪些内联标签）。
+      关掉后 QQ 适配器无法说明 --- 分段标记，一般保持开启。
+  streaming:
+    type: boolean
+    default: false
+    description: |
+      流式传输：边生成边显示回复。默认关闭，等整条回复收完再分段和显示表情；
+      开启后分段 / 表情相关的后处理钩子可能失效。
+  aliases:
+    type: array
+    items: {type: string}
+    default: [chat, "角色扮演", "日常聊天"]
+    description: |
+      模式的额外别名，/mode <别名> 也能切进来。模式 id 固定是 daily。
+  prompt_append:
+    type: string
+    default: ""
+    description: |
+      追加在模式提示词之后的补充说明（留空 = 只用内置提示词）。
+      适合写「扮演时不要提政治」这类只属于自己家的额外要求。
+
+config_ui:
+  title: 日常模式
+  subtitle: 陪聊 / 角色扮演模式暴露的插件与工具
+  icon: 💬
+  layout: sections
+  columns: 2
+  sections:
+    - title: 开关
+      icon: 🔘
+      fields:
+        - key: enabled
+          type: switch
+          label: 注册日常模式
+          help: 关闭后模式列表里不再出现「日常」，重载插件生效。
+        - key: persona_only
+          type: switch
+          label: 只用角色设定提示词
+        - key: system_injections
+          type: switch
+          label: 允许插件注入系统提示
+          help: 日常模式默认关闭，避免任务类提示混进陪聊。
+        - key: guidance_injections
+          type: switch
+          label: 允许聊天用法提示
+          help: QQ 的 --- 分段说明依赖这个开关。
+        - key: streaming
+          type: switch
+          label: 流式传输
+          help: 默认关闭；开启后分段 / 表情相关的后处理钩子可能失效。
+        - key: inline_tools
+          type: switch
+          label: 工具直接内联
+          help: 关闭后模型要先 load_tools，陪聊时基本不会加载。
+    - title: 插件白名单
+      icon: 🧩
+      description: 留空使用内置默认；不在列表里的插件钩子也不会运行（含 tts 自动朗读）。
+      fields:
+        - key: plugins
+          type: tags
+          label: 允许的插件
+          width: full
+        - key: extra_plugins
+          type: tags
+          label: 追加插件
+          width: full
+    - title: 工具白名单
+      icon: 🛠️
+      description: 只暴露这些插件的工具，null 表示不限制。
+      fields:
+        - key: tool_plugins
+          type: json
+          label: 工具来源插件
+          width: full
+          rows: 10
+        - key: extra_tool_plugins
+          type: tags
+          label: 追加工具来源
+          width: full
+    - title: 提示词
+      icon: 📝
+      fields:
+        - key: aliases
+          type: tags
+          label: 模式别名
+          width: full
+        - key: prompt_append
+          type: textarea
+          label: 追加提示词
+          width: full
+          rows: 6

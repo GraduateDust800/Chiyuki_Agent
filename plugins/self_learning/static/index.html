@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>自学习 · Chiyuki</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --border:#262b36; --fg:#e6e8ee; --muted:#8b93a7; --accent:#7c5cff; --ok:#39d98a; --danger:#ff5c77; --warn:#f5a623; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--border); background:var(--panel); position:sticky; top:0; z-index:5; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header .spacer { flex:1; }
+  .stats { color:var(--muted); font-size:13px; }
+  main { padding:18px 22px; max-width:1200px; margin:0 auto; }
+  input, select { background:#0c0e12; color:var(--fg); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font:inherit; }
+  button { background:var(--accent); color:white; border:0; border-radius:8px; padding:7px 12px; cursor:pointer; font:inherit; }
+  button.ghost { background:transparent; border:1px solid var(--border); color:var(--fg); }
+  button.ok { background:var(--ok); color:#062; }
+  button.danger { background:transparent; border:1px solid var(--danger); color:var(--danger); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
+  .tabs { display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; }
+  .tabs button.active { background:var(--accent); }
+  .tabs button { background:transparent; border:1px solid var(--border); }
+  .card { border:1px solid var(--border); border-radius:10px; padding:12px 14px; margin-bottom:10px; background:var(--panel); }
+  .card .top { display:flex; gap:8px; align-items:center; margin-bottom:6px; }
+  .card .body { color:#cfd4e2; font-size:14px; white-space:pre-wrap; }
+  .card .meta { color:var(--muted); font-size:12px; margin-top:6px; }
+  .badge { border-radius:999px; padding:2px 8px; font-size:12px; background:#232838; color:#b9c1d6; }
+  .badge.pending { background:#3a2f14; color:var(--warn); }
+  .badge.approved { background:#14351f; color:var(--ok); }
+  .badge.rejected { background:#3a1720; color:var(--danger); }
+  .badge.weight { background:#1c2436; color:#8fb7ff; }
+  .spacer { flex:1; }
+  .muted { color:var(--muted); }
+  .err { color:var(--danger); }
+  select { min-width:130px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧠 自学习</h1>
+  <span class="stats" id="stats">加载中…</span>
+  <span class="spacer"></span>
+  <input id="token" placeholder="token（如配置了）" style="width:150px" />
+  <button class="ghost" id="candidatesBtn">黑话候选</button>
+  <button class="ghost" id="decayBtn">时间衰减</button>
+  <button id="learnNow">立即学习</button>
+</header>
+<main>
+  <div class="tabs">
+    <button id="tabProfile" class="active">用户画像</button>
+    <button id="tabExpression" class="ghost">表达风格</button>
+    <button id="tabJargon" class="ghost">群内黑话</button>
+    <button id="tabDialogue" class="ghost">对话示例</button>
+  </div>
+  <div class="row">
+    <input id="query" placeholder="搜索…" style="flex:1;min-width:200px" />
+    <select id="scope"><option value="">全部 scope</option></select>
+    <select id="status">
+      <option value="">全部状态</option>
+      <option value="pending">待审核</option>
+      <option value="approved">已通过</option>
+      <option value="rejected">已拒绝</option>
+    </select>
+    <button class="ghost" id="refresh">刷新</button>
+    <button class="danger" id="clearKind">清空此类</button>
+  </div>
+  <div id="list"></div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let kind = "profile";
+const TABS = { profile:"tabProfile", expression:"tabExpression", jargon:"tabJargon", dialogue:"tabDialogue" };
+
+function token(){ return $("token").value.trim(); }
+function qs(o){ const t=token(); if(t) o.token=t; return Object.entries(o).map(([k,v])=>`${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&"); }
+async function api(path,opts){ const r=await fetch(path,opts); const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.detail||r.statusText); return d; }
+function esc(s){ return (s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
+
+async function loadStats(){
+  try {
+    const s = await api("/api/stats?"+qs({}));
+    $("stats").textContent = `${s.profiles} 画像 · ${s.expressions} 表达 · ${s.jargon} 黑话 · ${s.dialogues||0} 对话 · 待审核 ${s.pending}`;
+    const sel = $("scope"); const cur = sel.value;
+    sel.innerHTML = '<option value="">全部 scope</option>' + (s.scopes||[]).map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join("");
+    sel.value = cur;
+  } catch(e){ $("stats").textContent = e.message; }
+}
+
+function renderItem(it){
+  const status = it.status || "approved";
+  const w = it.weight != null ? `<span class="badge weight">w=${Number(it.weight).toFixed(2)}</span>` : "";
+  let body = "", meta = "";
+  if (kind === "profile") {
+    body = `<b>${esc(it.subject_name || it.subject || "")}</b> · ${esc(it.field)}：${esc(it.value)}`;
+    meta = `scope=${esc(it.scope)} · conf=${it.confidence} · hits=${it.hits||0}`;
+  } else if (kind === "expression") {
+    body = `“${esc(it.text)}” ${it.style?`<span class="muted">（${esc(it.style)}）</span>`:""}`;
+    meta = `scope=${esc(it.scope)} · count=${it.count||1} · conf=${it.confidence}` + (it.tags&&it.tags.length?` · ${it.tags.map(esc).join(",")}`:"");
+  } else if (kind === "dialogue") {
+    body = `用户：${esc(it.user_text)}\n助手：${esc(it.reply_text)}`;
+    meta = `scope=${esc(it.scope)} · count=${it.count||1} · conf=${it.confidence}`;
+  } else {
+    body = `<b>${esc(it.term)}</b>：${esc(it.meaning || "")}`;
+    meta = `scope=${esc(it.scope)} · count=${it.count||1} · conf=${it.confidence}`;
+  }
+  return `<div class="card">
+    <div class="top">
+      <span class="badge ${status}">${esc(status)}</span>
+      <span class="badge">#${it.id}</span>
+      ${w}
+      <span class="spacer"></span>
+      ${status!=="approved"?'<button class="ok" data-act="approved">通过</button>':""}
+      ${status!=="rejected"?'<button class="ghost" data-act="rejected">拒绝</button>':""}
+      <button class="danger" data-act="delete">删除</button>
+    </div>
+    <div class="body">${body}</div>
+    <div class="meta">${meta}</div>
+  </div>`;
+}
+
+async function loadItems(){
+  try {
+    const d = await api(`/api/items?`+qs({kind, scope:$("scope").value, status:$("status").value, query:$("query").value, limit:300}));
+    const items = d.items || [];
+    $("list").innerHTML = items.length ? items.map(renderItem).join("") : '<div class="muted">暂无条目</div>';
+    document.querySelectorAll("[data-act]").forEach(btn => {
+      btn.onclick = async () => {
+        const card = btn.closest(".card");
+        const id = card.querySelectorAll(".badge")[1].textContent.replace("#","");
+        const act = btn.dataset.act;
+        try {
+          if (act === "delete") {
+            if (!confirm("删除该条目？")) return;
+            await api(`/api/items/${kind}/${id}?`+qs({}), {method:"DELETE"});
+          } else {
+            await api(`/api/items/${kind}/${id}/status?`+qs({}), {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({status:act})});
+          }
+          loadItems(); loadStats();
+        } catch(e){ alert(e.message); }
+      };
+    });
+  } catch(e){ $("list").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+function switchKind(k){
+  kind = k;
+  Object.entries(TABS).forEach(([name,id]) => { $(id).className = name===k ? "active" : "ghost"; });
+  loadItems();
+}
+Object.entries(TABS).forEach(([name,id]) => { $(id).onclick = () => switchKind(name); });
+
+$("refresh").onclick = () => { loadStats(); loadItems(); };
+$("query").addEventListener("input", () => { clearTimeout(window._t); window._t=setTimeout(loadItems,250); });
+$("scope").onchange = loadItems;
+$("status").onchange = loadItems;
+$("token").onchange = () => { loadStats(); loadItems(); };
+$("learnNow").onclick = async () => { try { const r = await api("/api/learn?"+qs({}), {method:"POST"}); alert(`已提交 ${r.queued_scopes} 个 scope 的后台学习`); } catch(e){ alert(e.message); } };
+$("decayBtn").onclick = async () => { try { const r = await api("/api/decay?"+qs({}), {method:"POST"}); alert("时间衰减完成：" + JSON.stringify(r.result)); loadItems(); } catch(e){ alert(e.message); } };
+$("candidatesBtn").onclick = async () => {
+  const scope = prompt("查看哪个 scope 的黑话候选？（如 group:123）", $("scope").value || "");
+  if (!scope) return;
+  try {
+    const d = await api(`/api/jargon/candidates?`+qs({scope, limit:50}));
+    const cs = d.candidates || [];
+    $("list").innerHTML = cs.length ? cs.map(c => `<div class="card"><div class="top"><span class="badge weight">${c.frequency} 次</span><span class="badge">${c.unique_users} 人</span><span class="badge">score ${c.score}</span></div><div class="body"><b>${esc(c.term)}</b></div><div class="meta">${(c.contexts||[]).map(esc).join(" ｜ ")}</div></div>`).join("") : '<div class="muted">暂无候选</div>';
+  } catch(e){ alert(e.message); }
+};
+$("clearKind").onclick = async () => { if(!confirm(`清空全部 ${kind}？`))return; try { await api("/api/clear?"+qs({}), {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind, scope:$("scope").value||null})}); loadItems(); loadStats(); } catch(e){ alert(e.message); } };
+
+loadStats(); loadItems();
+</script>
+</body>
+</html>

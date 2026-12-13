@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>知识库 · Chiyuki</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --border:#262b36; --fg:#e6e8ee; --muted:#8b93a7; --accent:#7c5cff; --ok:#39d98a; --danger:#ff5c77; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--border); background:var(--panel); position:sticky; top:0; z-index:5; }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  header .spacer { flex:1; }
+  .stats { color:var(--muted); font-size:13px; }
+  main { display:grid; grid-template-columns: 320px 1fr; height:calc(100vh - 57px); }
+  aside { border-right:1px solid var(--border); overflow:auto; padding:12px; }
+  section { overflow:auto; padding:20px; }
+  input, textarea, button { font:inherit; }
+  input, textarea { width:100%; background:#0c0e12; color:var(--fg); border:1px solid var(--border); border-radius:8px; padding:8px 10px; }
+  textarea { min-height:220px; font-family: ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; resize:vertical; }
+  button { background:var(--accent); color:white; border:0; border-radius:8px; padding:8px 12px; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--border); color:var(--fg); }
+  button.danger { background:var(--danger); }
+  .row { display:flex; gap:8px; align-items:center; margin-bottom:10px; }
+  .file { padding:9px 10px; border-radius:8px; cursor:pointer; border:1px solid transparent; }
+  .file:hover { background:#1d222c; }
+  .file.active { background:#232838; border-color:#3a4260; }
+  .file .name { font-size:14px; }
+  .file .meta { color:var(--muted); font-size:12px; margin-top:2px; }
+  .hit { border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:10px; background:var(--panel); }
+  .hit .head { display:flex; gap:8px; align-items:center; color:var(--muted); font-size:12px; margin-bottom:6px; }
+  .hit pre { white-space:pre-wrap; word-break:break-word; margin:0; font-size:13px; color:#cfd4e2; }
+  .toolbar { display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; }
+  .muted { color:var(--muted); }
+  .badge { background:#232838; color:#b9c1d6; border-radius:999px; padding:2px 8px; font-size:12px; }
+  .hidden { display:none !important; }
+  dialog { background:var(--panel); color:var(--fg); border:1px solid var(--border); border-radius:12px; width:min(760px,92vw); }
+  dialog::backdrop { background:rgba(0,0,0,.6); }
+  .err { color:var(--danger); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📚 知识库</h1>
+  <span class="stats" id="stats">加载中…</span>
+  <span class="spacer"></span>
+  <input id="token" placeholder="token（如配置了）" style="width:160px" />
+  <button class="ghost" id="reindex">重建索引</button>
+  <button id="newFile">新建文件</button>
+</header>
+<main>
+  <aside>
+    <div class="row"><input id="filter" placeholder="按文件名筛选…" /></div>
+    <div id="fileList"></div>
+  </aside>
+  <section>
+    <div id="searchBox" class="toolbar">
+      <input id="query" placeholder="检索知识库内容…" />
+      <button id="doSearch">检索</button>
+    </div>
+    <div id="content"></div>
+  </section>
+</main>
+
+<dialog id="editor">
+  <form method="dialog" style="padding:18px">
+    <div class="row"><input id="editName" placeholder="文件名，如 arch-nvidia.md" /></div>
+    <textarea id="editContent" placeholder="文件内容（Markdown）"></textarea>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <span id="editErr" class="err"></span>
+      <span class="spacer" style="flex:1"></span>
+      <button value="cancel" class="ghost" type="button" id="editCancel">取消</button>
+      <button value="save" type="button" id="editSave">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let current = null;
+
+function token() { return $("token").value.trim(); }
+function q(params) {
+  const t = token();
+  if (t) params.token = t;
+  return Object.entries(params).map(([k,v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+}
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || res.statusText);
+  return data;
+}
+function esc(s) { return (s||"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
+
+async function loadStats() {
+  try {
+    const s = await api("/api/stats?" + q({}));
+    $("stats").textContent = `${s.files} 文件 · ${s.chunks} 分块 · 语义${s.semantic_enabled ? "开" : "关"}`;
+  } catch (e) { $("stats").textContent = e.message; }
+}
+
+async function loadFiles() {
+  try {
+    const data = await api("/api/files?" + q({}));
+    const filter = $("filter").value.toLowerCase();
+    const files = data.files.filter(f => !filter || f.name.toLowerCase().includes(filter));
+    $("fileList").innerHTML = files.map(f =>
+      `<div class="file ${current===f.name?"active":""}" data-name="${esc(f.name)}">
+         <div class="name">${esc(f.title || f.name)}</div>
+         <div class="meta">${esc(f.name)} · ${f.chunk_count||0} 块 · ${(f.size/1024).toFixed(1)}KB</div>
+       </div>`).join("") || '<div class="muted">暂无文件</div>';
+    document.querySelectorAll(".file").forEach(el => el.onclick = () => openFile(el.dataset.name));
+  } catch (e) { $("fileList").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+async function openFile(name) {
+  current = name;
+  loadFiles();
+  try {
+    const data = await api(`/api/files/${encodeURIComponent(name)}?` + q({start:1, lines:2000}));
+    $("content").innerHTML = `
+      <div class="toolbar">
+        <span class="badge">${esc(data.name)}</span>
+        <span class="muted">${data.total_lines} 行</span>
+        <span class="spacer" style="flex:1"></span>
+        <button id="editBtn" class="ghost">编辑</button>
+        <button id="delBtn" class="danger">删除</button>
+      </div>
+      <pre style="white-space:pre-wrap;word-break:break-word">${esc(data.content)}</pre>`;
+    $("editBtn").onclick = () => openEditor(data.name, data.content);
+    $("delBtn").onclick = async () => {
+      if (!confirm(`删除 ${data.name}？`)) return;
+      await api(`/api/files/${encodeURIComponent(data.name)}?` + q({}), { method: "DELETE" });
+      current = null; $("content").innerHTML = ""; loadFiles(); loadStats();
+    };
+  } catch (e) { $("content").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+async function doSearch() {
+  const query = $("query").value.trim();
+  if (!query) { if (current) openFile(current); return; }
+  try {
+    const data = await api("/api/search?" + q({ q: query, top_k: 8 }));
+    const results = data.results || [];
+    $("content").innerHTML = results.length ? results.map(r => `
+      <div class="hit">
+        <div class="head"><span class="badge">${r.score}</span>
+          <span>${esc(r.file)} L${r.start_line}-${r.end_line}</span>
+          <span class="spacer" style="flex:1"></span>
+          <button class="ghost" data-open="${esc(r.file)}">打开</button>
+        </div>
+        <pre>${esc(r.snippet)}</pre>
+      </div>`).join("") : '<div class="muted">没有找到相关内容</div>';
+    document.querySelectorAll("[data-open]").forEach(b => b.onclick = () => openFile(b.dataset.open));
+  } catch (e) { $("content").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+function openEditor(name, content) {
+  $("editName").value = name || "";
+  $("editContent").value = content || "";
+  $("editErr").textContent = "";
+  $("editName").disabled = !!name;
+  $("editor").showModal();
+}
+$("editCancel").onclick = () => $("editor").close();
+$("editSave").onclick = async () => {
+  const name = $("editName").value.trim();
+  const content = $("editContent").value;
+  if (!name) { $("editErr").textContent = "文件名不能为空"; return; }
+  try {
+    await api("/api/files", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, content, overwrite: true })
+    });
+    $("editor").close(); current = name; loadFiles(); loadStats(); openFile(name);
+  } catch (e) { $("editErr").textContent = e.message; }
+};
+
+$("newFile").onclick = () => openEditor("", "");
+$("reindex").onclick = async () => { try { await api("/api/reindex?" + q({}), { method: "POST" }); loadStats(); loadFiles(); } catch(e){ alert(e.message); } };
+$("doSearch").onclick = doSearch;
+$("query").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
+$("filter").addEventListener("input", loadFiles);
+$("token").addEventListener("change", () => { loadStats(); loadFiles(); });
+
+loadStats(); loadFiles();
+</script>
+</body>
+</html>

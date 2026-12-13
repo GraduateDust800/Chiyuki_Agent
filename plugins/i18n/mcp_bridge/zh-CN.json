@@ -1,0 +1,5 @@
+{
+  "mcp_bridge_0c1084e65d": "无法连接 '{0}' ({1}): {2}",
+  "mcp_bridge_988800609d": "已注册 {0} ({1}) → {2} 个工具",
+  "mcp_bridge_eef4e493fc": "MCP 桥接插件 - 支持 stdio / SSE / Streamable HTTP 三种传输方式"
+}

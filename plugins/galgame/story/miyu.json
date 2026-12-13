@@ -1,0 +1,249 @@
+{
+  "id": "miyu",
+  "title": "白羽美优 · 雨停之前",
+  "subtitle": "梅雨季的旧书店门口，一只没带伞的白猫。",
+  "version": 1,
+  "start": "m_1",
+  "affection_max": 20,
+  "character": {
+    "name": "白羽美优",
+    "display_name": "美优",
+    "address_user": "哥哥",
+    "voice": "linjiameimei",
+    "tagline": "屋檐下的雨声，和一只假装不在意的猫",
+    "sprite_prompt": "白发及腰的猫娘少女，柔软的白色猫耳，蓬松白色猫尾，翠绿色瞳孔，身高娇小，皮肤白皙，白底浅蓝水手领衬衫配深蓝百褶裙，白色过膝袜，日系动画立绘，干净构图",
+    "persona": "白羽美优（しらは みゆ），猫娘少女，白发及腰、翠绿瞳孔，身形娇小，看起来像高中生。原本来自深山猫之里，因追逐蝴蝶误入人类世界，如今以转学生身份独自生活。性格温柔、带着一点点傲娇，被关心时会小声否认却暗自高兴；内心怕被讨厌，所以努力表现得乖巧。说话软软的，习惯在句尾带「喵」和可爱颜文字，开心或害羞时耳朵、尾巴会不听话地动。称呼玩家为「哥哥」。"
+  },
+  "nodes": {
+    "m_1": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "surprised",
+      "text": "（耳朵在雨声里轻轻一转）……哥哥？你怎么也在这里喵。",
+      "next": "m_2",
+      "sfx": "bell",
+      "bg": "bg_shop",
+      "bg_prompt": "傍晚的旧书店门口，梅雨淅淅沥沥，木质门廊挂着暖黄灯笼，湿润石板路反光，日系视觉小说背景，无人物"
+    },
+    "m_2": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "shy",
+      "text": "我、我只是出来还书而已。真的。不是忘记带伞。",
+      "next": "m_3",
+      "sfx": ""
+    },
+    "m_3": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "sad",
+      "text": "（尾巴悄悄卷住自己的小腿，声音越来越小）……好吧，是忘记带了。",
+      "next": "m_4",
+      "sfx": "sigh"
+    },
+    "m_4": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "question",
+      "text": "哥哥呢？这么大的雨，还特地绕到这边来……",
+      "next": "m_choice1",
+      "sfx": "question"
+    },
+    "m_choice1": {
+      "type": "choice",
+      "text": "雨好像一时半会儿停不了。",
+      "options": [
+        {
+          "text": "把伞撑开，送她回家",
+          "affection": 3,
+          "next": "m_walk1",
+          "sfx": "select"
+        },
+        {
+          "text": "把伞塞给她，自己冲进雨里",
+          "affection": 4,
+          "next": "m_run1",
+          "sfx": "select"
+        },
+        {
+          "text": "陪她在屋檐下等雨停",
+          "affection": 2,
+          "next": "m_wait1",
+          "sfx": "select"
+        }
+      ],
+      "allow_custom": true,
+      "custom_hint": "也可以用自己的方式照顾她。",
+      "custom_placeholder": "比如：脱下外套罩在她头上……"
+    },
+    "m_walk1": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "shy",
+      "text": "（愣了两秒，快步钻进伞下，肩膀小心地不碰到你）……那把伞，往你那边一点啦。",
+      "next": "m_walk2",
+      "sfx": "heartbeat"
+    },
+    "m_walk2": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "smile",
+      "text": "（小声）……两个人一起走，好像雨也没那么讨厌了喵。",
+      "next": "m_after1",
+      "sfx": ""
+    },
+    "m_run1": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "surprised",
+      "text": "等、等一下！哥哥——！",
+      "next": "m_run2",
+      "sfx": "shock"
+    },
+    "m_run2": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "angry",
+      "text": "（追上来，踮起脚把伞举到你头顶，自己半边肩膀都湿了）笨蛋……伞是给你用的喵。",
+      "next": "m_after1",
+      "sfx": "heartbeat"
+    },
+    "m_wait1": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "smile",
+      "text": "（在门廊的木阶上坐下，拍了拍身边的位置）那……哥哥坐这里。",
+      "next": "m_wait2",
+      "sfx": "page"
+    },
+    "m_wait2": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "smile",
+      "text": "（把尾巴轻轻搭在你手边）雨声，其实还挺好听的喵。",
+      "next": "m_after1",
+      "sfx": ""
+    },
+    "m_after1": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "smile",
+      "text": "（抬头看你，眼睛里映着灯笼的光）……哥哥，今天谢谢你喵。",
+      "next": "m_free1",
+      "sfx": "chime"
+    },
+    "m_free1": {
+      "type": "free",
+      "text": "美优把湿掉的发梢别到耳后，认真地看着你。",
+      "prompt": "她想听你多说几句话，哪怕只是今天发生的小事。",
+      "next": "m_ch2_1",
+      "hint": "随便聊聊吧，美优会认真听。",
+      "max_turns": 3
+    },
+    "m_ch2_1": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "happy",
+      "text": "（雨小了，天边露出一线晚霞）哥哥，你看——好像要放晴了。",
+      "next": "m_ch2_2",
+      "sfx": "bell",
+      "bg": "bg_roof",
+      "bg_prompt": "雨后的学校天台，云层裂开一道金色晚霞，积水映着天空，远处城市亮起灯，日系视觉小说背景，无人物"
+    },
+    "m_ch2_2": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "think",
+      "text": "其实我啊……刚来这边的时候，最怕的就是下雨天。",
+      "next": "m_ch2_3",
+      "sfx": ""
+    },
+    "m_ch2_3": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "sad",
+      "text": "因为一到下雨，就会想起山里那个回不去的地方。",
+      "next": "m_ch2_4",
+      "sfx": "sigh"
+    },
+    "m_ch2_4": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "shy",
+      "text": "可是现在，好像有点期待下雨了喵。",
+      "next": "m_choice2",
+      "sfx": ""
+    },
+    "m_choice2": {
+      "type": "choice",
+      "text": "她低着头，耳朵尖红红的。",
+      "options": [
+        {
+          "text": "「因为下雨的时候，我就会出现。」",
+          "affection": 4,
+          "next": "m_answer1",
+          "sfx": "confirm"
+        },
+        {
+          "text": "「那以后每次下雨，我都来找你。」",
+          "affection": 5,
+          "next": "m_answer2",
+          "sfx": "confirm"
+        },
+        {
+          "text": "把外套披到她肩上，什么都没说",
+          "affection": 3,
+          "next": "m_coat1",
+          "sfx": "heartbeat"
+        },
+        {
+          "text": "（自由发挥）说出你心里真正的想法",
+          "affection": 3,
+          "dynamic": true
+        }
+      ],
+      "allow_custom": true,
+      "custom_hint": "也可以不说出口，只是靠近一点。",
+      "custom_placeholder": "写下一句你想对她说的话……"
+    },
+    "m_answer1": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "shy",
+      "text": "（猛地抬头，随即又低下去）……才、才不是因为这种理由喵。",
+      "next": "m_answer2",
+      "sfx": "heartbeat"
+    },
+    "m_answer2": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "happy",
+      "text": "（小声，尾巴却摇得停不下来）……那就说好了哦。骗人的话，要请我吃三盒团子。",
+      "next": "m_final1",
+      "sfx": "chime"
+    },
+    "m_coat1": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "shy",
+      "text": "（抓着外套的边缘，好一会儿才开口）……哥哥的衣服，有太阳的味道喵。",
+      "next": "m_final1",
+      "sfx": "heartbeat"
+    },
+    "m_final1": {
+      "type": "line",
+      "speaker": "美优",
+      "emotion": "smile",
+      "text": "（晚霞把两个人的影子拉得很长）明天……还能一起走吗？",
+      "next": "m_end",
+      "sfx": ""
+    },
+    "m_end": {
+      "type": "end",
+      "speaker": "美优",
+      "emotion": "smile",
+      "text": "—— 白羽美优 · 完 ——\n\n雨停了。她把伞收好，却怎么也不肯先走。",
+      "next": ""
+    }
+  }
+}

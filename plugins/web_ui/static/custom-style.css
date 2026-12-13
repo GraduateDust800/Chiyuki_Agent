@@ -1,0 +1,118 @@
+/* ============================================
+   custom-style.css — Chiyuki WebUI Enhancements
+   ============================================ */
+
+/* This file is loaded AFTER style.css, so it can override anything.
+   Prefer the theme variables below so it works in both dark and light mode:
+     --bg-primary / --bg-secondary / --bg-tertiary
+     --text-primary / --text-secondary / --text-muted
+     --accent / --accent-hover / --border-color / --border-color-strong
+     --overlay-bg (shared by .ws-overlay and .modal-overlay)
+   Both themes define these; see the THEME section at the end of style.css. */
+
+/* Custom Modal 对话框 */
+
+.modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    /* Theme-aware: dark in dark mode, soft slate in light mode. */
+    background: var(--overlay-bg, rgba(0, 0, 0, 0.6));
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+}
+
+.modal-overlay.active {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.modal-dialog {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color-strong);
+    border-radius: var(--radius-lg);
+    padding: 24px;
+    min-width: 360px;
+    max-width: 480px;
+    box-shadow: var(--shadow-lg);
+    transform: translateY(20px) scale(0.95);
+    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
+                background-color var(--transition-normal),
+                border-color var(--transition-normal);
+}
+
+.modal-overlay.active .modal-dialog {
+    transform: translateY(0) scale(1);
+}
+
+.modal-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.modal-body {
+    margin: 16px 0;
+    font-size: 14px;
+    color: var(--text-secondary);
+    line-height: 1.6;
+}
+
+.modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.modal-btn {
+    padding: 8px 20px;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    font-weight: 500;
+    border: 1px solid var(--border-color);
+    cursor: pointer;
+    transition: all var(--transition-fast);
+    outline: none;
+}
+
+.modal-btn-cancel {
+    background: transparent;
+    color: var(--text-secondary);
+}
+
+.modal-btn-cancel:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+.modal-btn-confirm {
+    background: var(--danger);
+    color: #fff;
+    border-color: var(--danger);
+}
+
+.modal-btn-confirm:hover {
+    opacity: 0.85;
+}
+
+.modal-btn-primary {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+}
+
+.modal-btn-primary:hover {
+    background: var(--accent-hover);
+}
+
+/* Light mode: soften the overlay blur/backdrop so it doesn't look heavy. */
+html[data-theme="light"] .modal-overlay {
+    background: var(--overlay-bg, rgba(15, 23, 42, 0.35));
+    backdrop-filter: blur(3px);
+}

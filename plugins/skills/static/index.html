@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>技能 · Chiyuki</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --border:#262b36; --fg:#e6e8ee; --muted:#8b93a7; --accent:#7c5cff; --ok:#39d98a; --danger:#ff5c77; --warn:#f5a623; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--border); background:var(--panel); position:sticky; top:0; z-index:5; }
+  header h1 { font-size:16px; margin:0; }
+  header .spacer { flex:1; }
+  .stats { color:var(--muted); font-size:13px; }
+  main { display:grid; grid-template-columns:340px 1fr; height:calc(100vh - 57px); }
+  aside { border-right:1px solid var(--border); overflow:auto; padding:12px; }
+  section { overflow:auto; padding:20px; }
+  input, textarea, select { width:100%; background:#0c0e12; color:var(--fg); border:1px solid var(--border); border-radius:8px; padding:8px 10px; font:inherit; }
+  textarea { min-height:340px; font-family:ui-monospace,Menlo,Consolas,monospace; resize:vertical; }
+  button { background:var(--accent); color:white; border:0; border-radius:8px; padding:8px 12px; cursor:pointer; font:inherit; }
+  button.ghost { background:transparent; border:1px solid var(--border); color:var(--fg); }
+  button.danger { background:var(--danger); }
+  button.warn { background:var(--warn); color:#222; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .row { display:flex; gap:8px; align-items:center; margin-bottom:10px; flex-wrap:wrap; }
+  .tabs { display:flex; gap:8px; margin-bottom:10px; }
+  .tabs button.active { background:var(--accent); }
+  .item { padding:9px 10px; border-radius:8px; cursor:pointer; border:1px solid transparent; }
+  .item:hover { background:#1d222c; }
+  .item.active { background:#232838; border-color:#3a4260; }
+  .item .name { font-size:14px; }
+  .item .meta { color:var(--muted); font-size:12px; margin-top:2px; }
+  .badge { background:#232838; color:#b9c1d6; border-radius:999px; padding:2px 8px; font-size:12px; }
+  .badge.off { color:var(--warn); }
+  pre { white-space:pre-wrap; word-break:break-word; background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .hidden { display:none !important; }
+  .err { color:var(--danger); font-size:13px; }
+  .muted { color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧩 技能</h1>
+  <span class="stats" id="stats">加载中…</span>
+  <span class="spacer"></span>
+  <input id="token" placeholder="token（如配置了）" style="width:160px" />
+  <button id="installSkill" class="ghost">安装</button>
+  <button id="newSkill">新建技能</button>
+</header>
+<main>
+  <aside>
+    <div class="tabs">
+      <button id="tabSkills" class="active">已发布</button>
+      <button id="tabDrafts" class="ghost">草稿</button>
+    </div>
+    <input id="filter" placeholder="筛选…" style="margin-bottom:10px" />
+    <div id="list"></div>
+  </aside>
+  <section id="content"><div class="muted">选择左侧技能查看内容。</div></section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let mode = "skills", current = null, installs = {};
+
+function token() { return $("token").value.trim(); }
+function qs(o){ const t=token(); if(t) o.token=t; return Object.entries(o).map(([k,v])=>`${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&"); }
+async function api(path, opts){ const r=await fetch(path,opts); const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.detail||r.statusText); return d; }
+function esc(s){ return (s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
+
+async function loadStats(){ try { const s=await api("/api/stats?"+qs({})); $("stats").textContent=`${s.total} 技能 · ${s.user} 用户 · ${s.builtin} 内置 · ${s.drafts} 草稿 · ${s.installed||0} 安装`; } catch(e){ $("stats").textContent=e.message; } }
+
+async function loadInstalls(){ try { const d=await api("/api/installs?"+qs({})); installs = d.installs || {}; } catch(e){ installs = {}; } }
+
+async function loadList(){
+  const filter = $("filter").value.toLowerCase();
+  try {
+    if (mode==="skills") {
+      const d = await api("/api/skills?"+qs({}));
+      const items = d.skills.filter(s => !filter || s.id.toLowerCase().includes(filter) || (s.description||"").toLowerCase().includes(filter));
+      $("list").innerHTML = items.map(s =>
+        `<div class="item ${current===s.id?"active":""}" data-id="${esc(s.id)}">
+           <div class="name">${esc(s.name)} ${s.enabled?"":'<span class="badge off">已禁用</span>'}</div>
+           <div class="meta">${esc(s.id)} · ${esc(s.source)}</div>
+         </div>`).join("") || '<div class="muted">暂无技能</div>';
+    } else {
+      const d = await api("/api/drafts?"+qs({}));
+      const items = d.drafts.filter(s => !filter || s.id.toLowerCase().includes(filter));
+      $("list").innerHTML = items.map(s =>
+        `<div class="item ${current===s.id?"active":""}" data-id="${esc(s.id)}">
+           <div class="name">${esc(s.id)}</div><div class="meta">草稿</div>
+         </div>`).join("") || '<div class="muted">暂无草稿</div>';
+    }
+    document.querySelectorAll(".item").forEach(el => el.onclick = () => openItem(el.dataset.id));
+  } catch(e){ $("list").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+async function openItem(id){
+  current = id;
+  loadList();
+  try {
+    if (mode==="skills") {
+      const d = await api(`/api/skills/${encodeURIComponent(id)}?`+qs({}));
+      $("content").innerHTML = `
+        <div class="row">
+          <span class="badge">${esc(d.id)}</span>
+          <span class="muted">${esc(d.description||"")}</span>
+          <span class="spacer" style="flex:1"></span>
+          <button id="editBtn" class="ghost">编辑</button>
+          <button id="toggleBtn" class="ghost">${d.enabled?"禁用":"启用"}</button>
+          <button id="delBtn" class="danger">删除</button>
+        </div>
+        ${d.resources && d.resources.length ? `<div class="muted" style="margin-bottom:8px">附属文件：${d.resources.map(esc).join(", ")}</div>`:""}
+        ${installs[d.id] ? `<div class="muted" style="margin-bottom:8px">安装自 ${esc(installs[d.id].source||"")} · ${esc(installs[d.id].installed_at||"")}</div>`:""}
+        <pre>${esc(d.content)}</pre>`;
+      $("editBtn").onclick = () => showEditor(d.id, d.content, d.description, false);
+      $("toggleBtn").onclick = async () => { await api(`/api/skills/${encodeURIComponent(d.id)}/${d.enabled?"disable":"enable"}?`+qs({}), {method:"POST"}); loadStats(); openItem(d.id); };
+      $("delBtn").onclick = async () => { if(!confirm(`删除技能 ${d.id}？`)) return; await api(`/api/skills/${encodeURIComponent(d.id)}?`+qs({}), {method:"DELETE"}); current=null; $("content").innerHTML=""; loadStats(); loadList(); };
+    } else {
+      const d = await api(`/api/drafts/${encodeURIComponent(id)}?`+qs({}));
+      $("content").innerHTML = `
+        <div class="row">
+          <span class="badge">${esc(id)}</span><span class="muted">草稿 · ${esc(d.description||"")}</span>
+          <span class="spacer" style="flex:1"></span>
+          <button id="pubBtn">发布</button>
+          <button id="delDraft" class="danger">删除草稿</button>
+        </div>
+        <textarea id="draftContent" placeholder="草稿正文（不含 frontmatter，名称取自目录名）">${esc(d.content||"")}</textarea>
+        <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="saveDraft">保存草稿</button></div>`;
+      $("saveDraft").onclick = async () => { await api(`/api/drafts/${encodeURIComponent(id)}?`+qs({}), {method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({content:$("draftContent").value})}); alert("已保存"); };
+      $("pubBtn").onclick = async () => { try { await api(`/api/drafts/${encodeURIComponent(id)}/publish?`+qs({}), {method:"POST"}); await loadStats(); switchTab("skills"); } catch(e){ alert(e.message); } };
+      $("delDraft").onclick = async () => { if(!confirm("删除草稿？"))return; await api(`/api/drafts/${encodeURIComponent(id)}?`+qs({}), {method:"DELETE"}); current=null; $("content").innerHTML=""; loadStats(); loadList(); };
+    }
+  } catch(e){ $("content").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+function showEditor(id, content, description, isNew){
+  $("content").innerHTML = `
+    <div class="row">
+      <input id="fId" value="${esc(id)}" ${isNew?"":"disabled"} placeholder="技能 id（字母/数字/_-）" />
+      <input id="fDesc" value="${esc(description||"")}" placeholder="一句话描述" />
+    </div>
+    <textarea id="fBody">${esc(content||"")}</textarea>
+    <div class="row" style="justify-content:flex-end;margin-top:10px">
+      <span id="fErr" class="err" style="flex:1"></span>
+      <button id="fCancel" class="ghost">取消</button><button id="fSave">保存并发布</button>
+    </div>`;
+  $("fCancel").onclick = () => isNew ? ($("content").innerHTML="") : openItem(id);
+  $("fSave").onclick = async () => {
+    const name = $("fId").value.trim();
+    try {
+      await api("/api/skills?"+qs({}), {method:"POST",headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({name, description:$("fDesc").value, content:$("fBody").value, overwrite: !isNew})});
+      await loadStats(); loadList(); openItem(name);
+    } catch(e){ $("fErr").textContent = e.message; }
+  };
+}
+
+function showInstall(){
+  $("content").innerHTML = `
+    <div class="row"><input id="iSource" placeholder="来源：https://…/SKILL.md、.zip / .tar.gz、Git 地址或本机路径" /></div>
+    <div class="row">
+      <input id="iName" placeholder="技能 id（可选，留空自动）" />
+      <select id="iKind">
+        <option value="auto">自动判断</option><option value="git">Git 仓库</option>
+        <option value="url">URL 单文件</option><option value="zip">zip</option>
+        <option value="tar">tar / tar.gz</option><option value="dir">本地目录</option><option value="md">SKILL.md</option>
+      </select>
+    </div>
+    <div class="row">
+      <input id="iSubdir" placeholder="来源内的子目录（可选）" />
+      <label class="muted"><input type="checkbox" id="iOverwrite" style="width:auto" /> 覆盖同名</label>
+      <label class="muted"><input type="checkbox" id="iDraft" style="width:auto" /> 只存草稿</label>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:10px">
+      <span id="fErr" class="err" style="flex:1"></span>
+      <button id="iCancel" class="ghost">取消</button><button id="iGo">开始安装</button>
+    </div>`;
+  $("iCancel").onclick = () => { $("content").innerHTML = '<div class="muted">选择左侧技能查看内容。</div>'; };
+  $("iGo").onclick = async () => {
+    const btn = $("iGo");
+    btn.disabled = true;
+    $("fErr").textContent = "安装中…";
+    try {
+      const d = await api("/api/skills/install?"+qs({}), {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({
+          source: $("iSource").value.trim(), kind: $("iKind").value,
+          name: $("iName").value.trim(), subdir: $("iSubdir").value.trim(),
+          overwrite: $("iOverwrite").checked, draft: $("iDraft").checked,
+        })});
+      await loadInstalls(); await loadStats();
+      const items = d.installed || [];
+      switchTab(items.some(i => i.draft) ? "drafts" : "skills");
+      if (items.length) openItem(items[0].id);
+      if (d.warnings && d.warnings.length) alert(d.warnings.join("\n"));
+    } catch(e){ $("fErr").textContent = e.message; btn.disabled = false; }
+  };
+}
+
+function switchTab(m){
+  mode = m; current = null; $("content").innerHTML = '<div class="muted">选择左侧条目查看内容。</div>';
+  $("tabSkills").className = m==="skills" ? "active" : "ghost";
+  $("tabDrafts").className = m==="drafts" ? "active" : "ghost";
+  loadList();
+}
+$("tabSkills").onclick = () => switchTab("skills");
+$("tabDrafts").onclick = () => switchTab("drafts");
+$("newSkill").onclick = () => { mode="skills"; switchTab("skills"); showEditor("", "", "", true); };
+$("installSkill").onclick = () => { mode="skills"; switchTab("skills"); showInstall(); };
+$("filter").addEventListener("input", loadList);
+$("token").addEventListener("change", () => { loadStats(); loadInstalls(); loadList(); });
+
+loadStats(); loadInstalls(); loadList();
+</script>
+</body>
+</html>

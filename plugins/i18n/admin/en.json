@@ -1,0 +1,16 @@
+{
+  "admin_016007133a": "switch <ID|name|index>",
+  "admin_0c566552a0": "[command name]",
+  "admin_1495b5cc6c": "usage: /history [page] [page size]",
+  "admin_1877dc5152": "view the full system prompt (including plugin injections)",
+  "admin_22ef35e634": "new [name]",
+  "admin_286892a54d": "list all commands grouped by plugin when no argument is given; show detailed usage for a command when a command name is given.",
+  "admin_4989b5cf94": "admin",
+  "admin_538558284c": "[page] [page size]",
+  "admin_594e4aebe8": "usage: /session list | id | switch <ID|name|index> | new [name] | delete <ID|name|index>",
+  "admin_81607379d2": "delete <ID|name|index> | rm | del",
+  "admin_82a4f6a653": "[name or ID]",
+  "admin_ca366e1839": "Usage: /stop",
+  "admin_edbf41728b": "/session new new topic",
+  "admin_f03f3f13d9": "usage: /persona [name or ID]"
+}

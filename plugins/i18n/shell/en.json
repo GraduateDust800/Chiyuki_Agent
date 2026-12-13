@@ -1,0 +1,11 @@
+{
+  "shell_0eb4a30673": "…[live output is too long, showing no more of it; the full output follows in the result]",
+  "shell_295347c83e": "Execute a Shell command in the current session's workspace directory and return the result.",
+  "shell_2d1db57cba": "Shell command execution",
+  "shell_542b6b0a0e": "command execution timed out ({0}s)",
+  "shell_65678e626c": "execution timeout in seconds, default 60; ignored when live_output is true",
+  "shell_8d020c5b97": "execution timeout in seconds, default 60",
+  "shell_9ced78a176": "Return the output live: when true there is no timeout, stdout/stderr are pushed to the UI while the command runs, and the full result is returned once the process exits. Use it for long commands (compiling, installing, downloading) that would otherwise exceed timeout.",
+  "shell_a15cccd6fe": "Shell command to execute",
+  "shell_e3b3e9d777": "command terminated by /stop"
+}
