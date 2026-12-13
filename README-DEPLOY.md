@@ -85,4 +85,6 @@ bash run-main.sh --web --host 0.0.0.0 --port 8080 \
 - 为控制体积，没有打包 `data/plugin_data/Web/uploads`（4.3G）和
   `data/plugin_data/file_share`（3.2G）。已有 Web 会话的图片/附件会显示缺失，
   新产生的文件正常。
-- 已打包 WebUI 构建产物，无需 `npm`；如需改前端，请用源码仓库重新构建。
+- 已打包 WebUI 构建产物，无需 `npm`；如需改前端，请到
+  [Chiyuki_Agent-WebUI](https://github.com/GraduateDust800/Chiyuki_Agent-WebUI)
+  改完再运行 `bash scripts/fetch_webui.sh` 重新构建。

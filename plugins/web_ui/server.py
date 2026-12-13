@@ -1743,8 +1743,9 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
         if not index_path.exists():
             return HTMLResponse(
                 "<h1>Chiyuki WebUI</h1>"
-                "<p>Frontend build not found. Run <code>npm install &amp;&amp; npm run build</code> "
-                "inside <code>web/</code> first.</p>"
+                "<p>Frontend build not found. Run <code>bash scripts/fetch_webui.sh</code> "
+                "from the project root (needs Node.js ≥ 20) to fetch the frontend "
+                "source and build it.</p>"
             )
 
         content = index_path.read_text(encoding='utf-8')

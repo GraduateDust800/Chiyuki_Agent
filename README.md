@@ -4,6 +4,18 @@
 
 终端 CLI、WebUI（React + HeroUI）、QQ 群聊（OneBot v11）三种前端共用一套内核；插件可在运行时启用、禁用与热重载。
 
+## ⚠️ 关于这个项目
+
+**这个项目是作者用 AI「Vibe coding」出来的。** 作者不是程序员，不太会写代码：需求、验收和排错是一点点试出来的，代码基本由 AI 生成，作者负责提要求、跑起来、看哪里不对再让它改。
+
+所以：
+
+- 能跑，也在自己机器上长期用着，但**不保证工程质量**——有些地方是「刚好能工作」，命名、抽象、边界情况未必讲究；
+- 出问题欢迎开 issue / PR，作者会尽量跟，但可能没法像专业项目那样快速定位；
+- 程序会读写文件、执行命令、访问网络，**请先看懂配置再运行**，不建议在存有重要数据、又没有备份的机器上直接跑。
+
+如果这些你都能接受，欢迎拿去用、改、分享。
+
 ## ✨ 功能特性
 
 - **推理过程可视化**：长思考被按段落切分，由独立的「摘要模型」实时总结成 `## Step N` 步骤，边思考边输出。
@@ -58,7 +70,7 @@ Chiyuki_Agent/
 ├── main.py                 # 入口
 ├── config.json.template    # 主配置模板（模型、角色、语言）
 ├── pyproject.toml          # 项目元数据与依赖
-├── setup.sh                # 一键部署脚本（uv + Playwright）
+├── setup.sh                # 一键部署脚本（uv + 拉取并构建 WebUI 前端）
 ├── src/                    # 核心框架
 │   ├── chat.py             # 会话循环
 │   ├── models.py           # 模型客户端
@@ -77,7 +89,9 @@ Chiyuki_Agent/
 │   ├── shell/ code_exec/ file_ops.py fetch_url/ ...   # 内置工具类插件
 │   ├── config/             # 各插件配置 & 禁用列表
 │   └── i18n/               # 插件文案（plugins/i18n/<插件>/<语言>.json）
-├── web/                    # WebUI 前端源码（React + TS + Vite + HeroUI）
+├── scripts/
+│   └── fetch_webui.sh      # 拉取 WebUI 前端源码（独立仓库）并构建
+├── web/                    # （运行时拉取，不在本仓库）WebUI 前端源码
 ├── data/                   # 运行时数据（工作区、插件数据、记忆）
 └── docs/                   # 文档
 ```
@@ -86,7 +100,7 @@ Chiyuki_Agent/
 
 - Python ≥ 3.11（`.python-version` 指定 3.13）
 - [uv](https://github.com/astral-sh/uv)（推荐，用于依赖管理与部署）
-- Node.js ≥ 20 + npm（构建 WebUI 前端；不构建时会回退到内置的旧版静态界面）
+- Node.js ≥ 20 + npm（用来构建 WebUI 前端；`setup.sh` 会自动拉取前端源码并构建。不构建时 WebUI 回退到内置的旧版静态界面）
 - 可选：Playwright Chromium（`fetch_url` / `web_search` 插件需要）
 
 ## 🚀 快速开始
@@ -97,7 +111,7 @@ Chiyuki_Agent/
 ./setup.sh
 ```
 
-脚本会安装 `uv`、同步依赖、下载 Playwright Chromium，并在检测到 `npm` 时构建 WebUI 前端。
+脚本会安装 `uv`、同步依赖，并在检测到 `npm` 时拉取 WebUI 前端源码（独立仓库）并构建。不想构建前端可以加 `--skip-web`。
 
 ### 手动安装
 
@@ -105,10 +119,10 @@ Chiyuki_Agent/
 uv sync                                        # 安装依赖
 uv run python -m playwright install chromium   # 可选，网页相关插件需要
 
-cd web && npm install && npm run build && cd ..  # 构建 WebUI 前端
+bash scripts/fetch_webui.sh                    # 拉取 WebUI 前端源码并构建（需要 Node ≥ 20）
 ```
 
-前端源码在 `web/`，构建产物输出到 `plugins/web_ui/static/dist/`。开发时可让 `npm run dev` 起 Vite 开发服务器（默认 5173，并把 API / Socket.IO 代理到 8080）。
+前端源码不在本仓库，由 `scripts/fetch_webui.sh` 从 [Chiyuki_Agent-WebUI](https://github.com/GraduateDust800/Chiyuki_Agent-WebUI) 克隆到 `web/`（已有则 `git pull --ff-only`），构建产物输出到 `plugins/web_ui/static/dist/`。想用自己的 fork：`CHIYUKI_WEBUI_REPO=<你的仓库地址> bash scripts/fetch_webui.sh`。改前端时可以在 `web/` 里 `npm run dev` 起 Vite 开发服务器（默认 5173，并把 API / Socket.IO 代理到 8080）。
 
 跑测试：
 
@@ -235,6 +249,10 @@ class MyPlugin(Plugin):
 8. 执行模式注册（Modes）
 
 插件可随包附一份 `config.schema.yaml`，主程序在加载前据此生成带注释的默认配置（已存在的文件永不覆盖），也可以手动执行 `uv run python -m src.config_schema` 补全缺失项；WebUI 里还能用 `config_ui:` 段声明专属配置页。完整说明见 **[docs/plugin-development.md](docs/plugin-development.md)**（[English](docs/plugin-development.en.md)）、[配置 Schema](docs/plugin-config-schema.md)、[自定义配置界面](docs/plugin-config-ui.md)。
+
+## 🔗 相关仓库
+
+- **[Chiyuki_Agent-WebUI](https://github.com/GraduateDust800/Chiyuki_Agent-WebUI)** — WebUI 前端源码（React + TS + Vite + HeroUI）。不在本仓库里，由 `scripts/fetch_webui.sh` 自动拉取并构建。
 
 ## 📚 文档
 

@@ -34,6 +34,11 @@ env/
 *.egg-info/
 
 # ---- Node / 前端构建产物 --------------------------------------------------
+# WebUI 前端源码在独立仓库（Chiyuki_Agent-WebUI），由 scripts/fetch_webui.sh
+# 克隆到 /web/ 后构建；构建产物同样不入库，setup.sh 会自动拉取并构建。
+/web/
+/web.backup.*/
+/plugins/web_ui/static/dist/
 node_modules/
 *.tsbuildinfo
 npm-debug.log*
