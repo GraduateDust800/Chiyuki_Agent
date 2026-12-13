@@ -17,8 +17,6 @@ from __future__ import annotations
 import asyncio
 import json
 
-import pytest
-
 from plugins.web_search import main as ws
 
 
