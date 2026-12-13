@@ -13,7 +13,7 @@
   "admin_col_sessions": "Sessions",
   "admin_col_updated": "Updated",
   "admin_col_workspace": "Workspace",
-  "admin_config_assets_hint": "Custom styles and scripts (refresh the WebUI after saving)",
+  "admin_config_assets_hint": "Source mode: config.json and custom styles / scripts",
   "admin_config_core_hint": "Code-defined, strictly validated config.json editor",
   "admin_config_global_hint": "Core config and custom style / script",
   "admin_connected": "Connected",

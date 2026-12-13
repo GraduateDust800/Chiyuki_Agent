@@ -13,7 +13,7 @@
   "admin_col_sessions": "会话",
   "admin_col_updated": "更新时间",
   "admin_col_workspace": "工作区",
-  "admin_config_assets_hint": "自定义样式与脚本（保存后刷新 WebUI 生效）",
+  "admin_config_assets_hint": "源码模式：config.json 与自定义样式 / 脚本",
   "admin_config_core_hint": "由代码定义、保存前严格校验的 config.json 编辑器",
   "admin_config_global_hint": "核心配置与自定义样式 / 脚本",
   "admin_connected": "已连接",
