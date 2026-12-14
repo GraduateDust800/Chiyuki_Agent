@@ -23,6 +23,7 @@
               <span class="title">{{ item.title }}</span>
               <span v-if="item.character" class="who">{{ item.character }}</span>
               <span v-if="item.id === current" class="badge">当前</span>
+              <span v-if="item.ending" class="badge alt" title="玩到任何地方都可以让 AI 收束成结局">结局生成</span>
             </div>
             <p class="subtitle">{{ item.subtitle || item.tagline || "……" }}</p>
             <p v-if="item.tagline && item.subtitle" class="tagline">{{ item.tagline }}</p>
@@ -154,6 +155,13 @@ header .hint {
   letter-spacing: 0.14em;
   color: #2a1020;
   background: linear-gradient(120deg, rgba(255, 123, 168, 0.9), rgba(255, 183, 209, 0.8));
+}
+
+/* 「结局生成」: an outline tag, so it reads as a capability, not a status. */
+.badge.alt {
+  color: var(--gold);
+  background: transparent;
+  border: 1px solid rgba(240, 209, 154, 0.34);
 }
 
 .subtitle {

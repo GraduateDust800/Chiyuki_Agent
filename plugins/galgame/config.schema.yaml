@@ -72,6 +72,56 @@ fields:
         default: 银白色及腰长发，毛茸茸的猫耳，耳尖一小撮浅灰绒毛，蓝紫色清澈眼睛， 浅色和风小短裙（白底淡蓝紫碎花），层层荷叶边，红色铃铛项圈与金色小铃铛， 头发上别着白色小花与红色流苏发饰，日系动画立绘，干净构图
         description: 固定外观部分，生成立绘时会自动拼接当前情绪的片段与构图指令；不用写背景，插件会自己加纯色幕布并抠掉。
     description: 这里只是「默认角色」；每个剧本可以在自己的 character 块里覆盖 （名字、称呼、立绘描述、音色、persona 设定）。
+  language:
+    type: object
+    description: 界面文本与配音语言；游戏内设置优先。只支持 zh / ja。
+    fields:
+      ui:
+        type: string
+        enum: [zh, ja]
+        default: zh
+      tts:
+        type: string
+        enum: [zh, ja]
+        default: ja
+    additionalProperties: false
+
+  llm:
+    type: object
+    fields:
+      provider:
+        type: string
+        default: follow_main
+        description: 文本模型来源：follow_main 跟随 config.json 的 main_model / preset 使用模型预设 / custom 使用自定义连接。
+      preset:
+        type: string
+        default: ''
+        description: data/models/models.json 里的模型预设 id；找不到时会回落到主模型。
+      api_key:
+        type: string
+        default: ''
+        description: provider=custom 时的 API Key；本地接口可留空。
+      base_url:
+        type: string
+        default: ''
+        description: provider=custom 时的 Base URL
+      model:
+        type: string
+        default: ''
+        description: provider=custom 时的模型名
+      params:
+        type: object
+        default: {}
+        description: 附加 / 覆盖的生成参数，合并到所选模型自带的 params 之上；值为 null 的键会被删除。
+      timeout:
+        type: integer
+        default: 0
+        description: 0 或留空表示跟随模型本身的超时配置（秒）。
+      max_retries:
+        type: integer
+        default: null
+        description: 留空表示跟随模型本身的重试次数；>=0 时覆盖。
+    description: 文本生成模型（自由对话 / 即兴续写 / 选项细化 / 建议选项）；默认跟随 config.json 的 main_model。
   autodraw:
     type: object
     fields:
@@ -101,12 +151,16 @@ fields:
         description: 单张超时
       background_size:
         type: string
-        default: 1536x864
-        description: 背景尺寸
+        default: 1216x832
+        description: 背景尺寸（MOSS-Image / SiliconFlow 仅接受固定列表：1024x1024、832x1216、1216x832、896x1152、1152x896、768x1344、1344x768、1568x672；其他尺寸会自动回退）
       sprite_size:
         type: string
-        default: 768x1152
-        description: 立绘尺寸
+        default: 896x1152
+        description: 立绘尺寸（同上，需在上面的固定列表内）
+      cg_size:
+        type: string
+        default: 1344x768
+        description: CG 尺寸（一张完整插画，默认 16:9；需在 MOSS-Image 固定列表内，其他尺寸会自动回退）
       sprite_cutout:
         type: boolean
         default: true
@@ -127,6 +181,10 @@ fields:
         type: string
         default: lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, jpeg artifacts, signature, watermark, username, blurry
         description: 负向提示词
+      cg_negative_prompt:
+        type: string
+        default: ''
+        description: 追加在 CG 上的额外负向词；内置的「文字 / 水印 / 分镜 / 多余手臂」始终生效，这里只补你自己的。
       style_suffix:
         type: string
         default: ，日系视觉小说插画风格，细腻色彩，高质量，干净构图，无文字
@@ -237,6 +295,10 @@ fields:
         type: string
         default: 用温柔、轻快、带一点俏皮的少女语气朗读，像在跟喜欢的人说话，语速自然。
         description: 交给 stepaudio-3-tts 的自然语言指令；只有 stepaudio-2.5 / stepaudio-3 系列会用到。
+      line_instruction:
+        type: boolean
+        default: true
+        description: 允许 AI 在续写的 JSON 里为每一句写一句配音指示（delivery），拼在全局指导后面；只有 stepaudio-2.5 / stepaudio-3 系列会生效，其他语音服务会忽略。
       plugin_max_chars:
         type: integer
         default: 180
@@ -310,6 +372,34 @@ fields:
         type: number
         default: 0.72
         description: 两句背景描述相似到这个程度就视为同一地点，直接沿用上一张图。
+      narration:
+        type: boolean
+        default: true
+        description: 允许 AI 在台词前生成一段第三人称旁白，承接玩家的行动与环境变化。
+      music:
+        type: boolean
+        default: true
+        description: 允许 AI 为这一幕挑选配乐（日常主题 / 雨夜 / 祭典 / 静默）。
+      cg:
+        type: boolean
+        default: true
+        description: 允许 AI 画带人物的 CG。CG 不再要求同时换场景，所以同一间屋子里的告白也能画成插画。
+      cg_max_hold:
+        type: integer
+        default: 3
+        description: 一张 CG 最多停留几幕；到点后立绘回来。设为 0 表示只显示这一幕。
+      cg_min_gap:
+        type: integer
+        default: 3
+        description: 两张 CG 至少间隔几幕；间隔内的 CG 请求会被丢弃，避免每幕都变成插画。0 表示不限制。
+      refine:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 玩家点了很短的选项后，先由模型把它扩写成真正的动作/台词，再作为下一步剧情的起因。模型不可用时自动用选项原文。
+        description: 选项细化：把一句话的选项扩写成玩家真正做出的举动
       suggest:
         type: object
         fields:
@@ -444,6 +534,76 @@ config_ui:
           width: full
           rows: 4
           help: 固定外观部分，生成立绘时会自动拼接当前情绪的片段与构图指令；不用写背景，插件会自己加纯色幕布并抠掉。
+    - id: llm
+      title: 文本模型
+      icon: 🧠
+      description: 自由对话、即兴续写、选项细化与「让 AI 想几个」使用的文本生成模型；默认跟随主模型
+      fields:
+        - key: _llm_help
+          type: static
+          width: full
+          text: "follow_main = 跟随 config.json 的 main_model（默认）\npreset      = 使用 data/models/models.json 里的模型预设（填 id，如 main / summary / step-5）\ncustom      = 使用下面填的 api_key / base_url / model\n附加参数会合并到模型自带 params 之上；把某个键设成 null 可删掉继承来的参数\n（例如 {\"thinking\": null, \"reasoning_effort\": null} 让 galgame 不走深度思考）。"
+        - key: llm.provider
+          type: radio
+          label: 文本模型来源
+          width: full
+          options:
+            - value: follow_main
+              label: 跟随主模型
+            - value: preset
+              label: 模型预设
+            - value: custom
+              label: 自定义
+        - key: llm.preset
+          type: text
+          label: 模型预设 ID
+          width: half
+          monospace: true
+          placeholder: main
+          visible_if: llm.provider == "preset"
+          help: data/models/models.json 里的 id；找不到时会回落到主模型并在日志里记一条 warning。与聊天里的 /model 切换互不影响。
+        - key: llm.timeout
+          type: number
+          label: 单次请求超时
+          width: half
+          unit: 秒
+          min: 0
+          max: 3600
+          nullable: true
+          help: 0 或留空表示跟随模型本身的超时配置。
+        - key: llm.api_key
+          type: password
+          label: API Key
+          width: full
+          visible_if: llm.provider == "custom"
+          help: 本地接口不需要 Key 时可以留空。
+        - key: llm.base_url
+          type: text
+          label: Base URL
+          width: half
+          monospace: true
+          placeholder: https://api.deepseek.com/v1
+          visible_if: llm.provider == "custom"
+        - key: llm.model
+          type: text
+          label: 模型名
+          width: half
+          monospace: true
+          placeholder: deepseek-flash
+          visible_if: llm.provider == "custom"
+        - key: llm.params
+          type: json
+          label: 附加生成参数
+          width: full
+          help: '合并到模型自带 params 之上；值为 null 的键会被删除。例如 {"temperature": 0.8, "max_tokens": 4096, "thinking": {"type": "disabled"}}。'
+        - key: llm.max_retries
+          type: number
+          label: 失败重试次数
+          width: third
+          min: 0
+          max: 20
+          nullable: true
+          help: 留空表示跟随模型本身的设置。
     - id: voice
       title: 角色语音
       icon: 🗣️
@@ -576,6 +736,12 @@ config_ui:
           rows: 3
           visible_if: tts.provider != "plugin"
           help: 交给 stepaudio-3-tts 的自然语言指令；只有 stepaudio-2.5 / stepaudio-3 系列会用到。
+        - key: tts.line_instruction
+          type: switch
+          label: 允许 AI 逐句给配音指示
+          width: full
+          visible_if: tts.provider != "plugin"
+          help: 续写的 JSON 里可以用 delivery 为单独一句写语气 / 语速 / 气息；只有 stepaudio-2.5 / stepaudio-3 系列会生效，其他语音服务自动忽略。
         - key: tts.emotion_instructions
           type: json
           label: 各情绪的语气片段
@@ -624,13 +790,19 @@ config_ui:
           label: 背景尺寸
           width: third
           monospace: true
-          placeholder: 1536x864
+          placeholder: 1216x832
         - key: autodraw.sprite_size
           type: text
           label: 立绘尺寸
           width: third
           monospace: true
-          placeholder: 768x1152
+          placeholder: 896x1152
+        - key: autodraw.cg_size
+          type: text
+          label: CG 尺寸
+          width: third
+          monospace: true
+          placeholder: 1344x768
         - key: autodraw.sprite_cutout
           type: switch
           label: 立绘去背
@@ -729,6 +901,42 @@ config_ui:
           label: 转场时自动换背景
           width: third
           help: 走出房间、入夜、下雨这类转场会重新作图；同一地点沿用上一张。
+        - key: branch.narration
+          type: switch
+          label: 允许 AI 生成旁白
+          width: third
+          help: 在角色台词前补一段第三人称旁白，承接玩家的行动与环境变化。
+        - key: branch.music
+          type: switch
+          label: 允许 AI 选择配乐
+          width: third
+          help: 情绪或场景变化时，由模型在 日常 / 雨夜 / 祭典 / 静默 之间切换 BGM。
+        - key: branch.cg
+          type: switch
+          label: 允许 AI 画 CG
+          width: third
+          help: 开启后模型可以在关键时刻画一张带人物的插画（立绘退场）。CG 不再要求换场景——同一间屋子里也能插一张。
+        - key: branch.cg_max_hold
+          type: number
+          label: CG 最多停留几幕
+          width: third
+          min: 0
+          max: 20
+          visible_if: branch.cg
+          help: 到点后立绘自动回来。设定为 0 表示只显示这一幕，避免一张图卡住整段剧情。
+        - key: branch.cg_min_gap
+          type: number
+          label: CG 最小间隔（幕）
+          width: third
+          min: 0
+          max: 30
+          visible_if: branch.cg
+          help: 两张 CG 至少相隔几幕；间隔内的 CG 请求会被忽略。设为 0 表示不限制。
+        - key: branch.refine.enabled
+          type: switch
+          label: 选项细化
+          width: third
+          help: 玩家点了很短的选项时，先由模型扩写成真正的动作 / 台词，再喂给续写；模型不可用时自动退回选项原文。
         - key: branch.options
           type: number
           label: 每次生成几个选项

@@ -17,6 +17,7 @@ Routes
 ``POST /api/save/delete``      remove a slot
 ``POST /api/settings``         persist player preferences
 ``POST /api/free``             one free-talk turn (LLM)
+``POST /api/refine``           expand a chosen option into the player's move
 ``POST /api/suggest``          a few player-side ideas for the current scene
 ``POST /api/autodraw``         request a background/sprite (non-blocking)
 ``GET  /api/autodraw/job/{k}`` poll one generation job
@@ -41,12 +42,20 @@ except Exception:  # pragma: no cover - fastapi missing
 from . import story as story_mod
 from .audio import audio_manifest, ensure_audio
 from .autodraw import EMOTION_PROMPTS
-from .config import AUDIO_DIR, GENERATED_DIR, STATIC_DIR, TTS_DIR
-from .store import (delete_save, generated_index, list_saves, load_save,
-                    load_settings, save_settings, write_save)
+from .config import AUDIO_DIR, GENERATED_DIR, STATIC_DIR, TTS_DIR, normalise_language
+from .store import (delete_save, generated_index, list_saves, live_scene,
+                    load_save, load_settings, pin_scene_assets, save_settings,
+                    write_save)
 from . import store
 
 log = get_logger("galgame")
+
+
+def _as_int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
 
 
 def build_app(runtime) -> Any:
@@ -76,6 +85,11 @@ def build_app(runtime) -> Any:
         app.mount("/assets/tts", StaticFiles(directory=str(TTS_DIR)),
                   name="galgame-tts")
 
+    def _language(payload: Optional[dict] = None, key: str = "ui_language") -> str:
+        stored = load_settings(runtime.config)
+        value = (payload or {}).get(key) if isinstance(payload, dict) else None
+        return normalise_language(value or stored.get(key), "zh" if key == "ui_language" else "ja")
+
     def _story_id(payload: Optional[dict] = None) -> str:
         wanted = ""
         if isinstance(payload, dict):
@@ -88,7 +102,14 @@ def build_app(runtime) -> Any:
 
     @app.get("/api/bootstrap")
     async def bootstrap():
-        story = runtime.story()
+        settings = load_settings(runtime.config)
+        # The player's last played story, not the plugin's default one: the
+        # page opens straight into that script, so its meta (does it offer
+        # AI endings? which slots belong to it?) must be the one sent along.
+        # Otherwise the first paint reports the *default* story and a save
+        # loaded from another script briefly disagrees with the HUD.
+        chosen = str(settings.get("story") or "").strip()
+        story = runtime.story(chosen if chosen and runtime.find_story(chosen) else "")
         branch_cfg = runtime.config.get("branch") or {}
         suggest_cfg = branch_cfg.get("suggest") or {}
         return {
@@ -96,15 +117,19 @@ def build_app(runtime) -> Any:
             "character": runtime.public_character(story.get("id")),
             "story": _story_meta(story),
             "stories": runtime.story_list(),
-            "settings": load_settings(runtime.config),
+            "settings": settings,
             "saves": list_saves(str(story.get("id") or "")),
             "audio": audio_manifest(runtime.config),
             "autodraw": runtime.autodraw_status(),
             "gallery": generated_index()[:24],
-            "llm": {"available": runtime.llm_available()},
+            "llm": runtime.llm_status(),
             "tts": runtime.tts_status(),
             "branch": {
                 "enabled": bool(branch_cfg.get("enabled", True)),
+                "cg": bool(branch_cfg.get("cg", True)),
+                "refine": {
+                    "enabled": bool((branch_cfg.get("refine") or {}).get("enabled", True)),
+                },
                 "suggest": {
                     "enabled": bool(suggest_cfg.get("enabled", True)),
                     "count": max(2, min(4, int(suggest_cfg.get("count") or 3))),
@@ -113,11 +138,11 @@ def build_app(runtime) -> Any:
         }
 
     @app.get("/api/story/{story_id}")
-    async def get_story(story_id: str):
+    async def get_story(story_id: str, language: str = ""):
         data = runtime.find_story(story_id)
         if not data:
             return JSONResponse({"ok": False, "error": "story not found"}, status_code=404)
-        return {"ok": True, "story": data, "meta": _story_meta(data),
+        return {"ok": True, "story": runtime.localize_story(story_id, language), "meta": _story_meta(data),
                 "character": runtime.public_character(story_id)}
 
     @app.get("/api/saves")
@@ -134,6 +159,12 @@ def build_app(runtime) -> Any:
             return JSONResponse({"ok": False, "error": "state must be an object"},
                                 status_code=400)
         target = _story_id({"story_id": payload.get("story_id") or state.get("story_id")})
+        # A save owns its pictures: pin them out of the trimmer's way first, so
+        # the slot still opens after the image cache has rolled over.
+        try:
+            state = pin_scene_assets(state)
+        except Exception as exc:  # pinning is best effort, never blocks a save
+            log.warning("固定存档图片失败: %s", exc)  # i18n: keep
         ok = write_save(slot, state, target)
         return {"ok": ok, "story_id": target, "saves": list_saves(target)}
 
@@ -144,7 +175,7 @@ def build_app(runtime) -> Any:
         data = load_save(str(payload.get("slot") or "auto"), target)
         if data is None:
             return JSONResponse({"ok": False, "error": "empty slot"}, status_code=404)
-        return {"ok": True, "save": data}
+        return {"ok": True, "save": live_scene(data)}
 
     @app.post("/api/save/delete")
     async def post_delete(request: FastAPIRequest):
@@ -170,7 +201,7 @@ def build_app(runtime) -> Any:
         if not isinstance(history, list):
             history = []
         result = runtime.talk(node, history, str(payload.get("text") or ""),
-                              _story_id(payload))
+                              _story_id(payload), language=_language(payload))
         return {"ok": True, **result}
 
     @app.post("/api/branch")
@@ -191,10 +222,37 @@ def build_app(runtime) -> Any:
             affection,
             str(payload.get("bg") or ""),
             str(payload.get("bg_prompt") or ""),
+            ending_request=bool(payload.get("ending")),
+            base_cg=bool(payload.get("cg")),
+            since_cg=_as_int(payload.get("since_cg")),
+            language=_language(payload),
         )
         if not result.get("ok", True):
             return JSONResponse({"ok": False, "error": result.get("error") or "branch failed"},
                                 status_code=400)
+        return {"ok": True, **result}
+
+    @app.post("/api/refine")
+    async def post_refine(request: FastAPIRequest):
+        """Expand the option the player picked into what they actually do."""
+        payload = await request.json()
+        history = payload.get("history") or []
+        if not isinstance(history, list):
+            history = []
+        try:
+            affection = int(payload.get("affection") or 0)
+        except (TypeError, ValueError):
+            affection = 0
+        result = runtime.refine(
+            _story_id(payload),
+            str(payload.get("node_id") or ""),
+            str(payload.get("text") or ""),
+            history,
+            affection,
+            str(payload.get("tone") or ""),
+            str(payload.get("bg_prompt") or ""),
+            language=_language(payload),
+        )
         return {"ok": True, **result}
 
     @app.post("/api/branch/clear")
@@ -224,6 +282,7 @@ def build_app(runtime) -> Any:
             affection,
             [str(item) for item in avoid if str(item).strip()],
             str(payload.get("bg_prompt") or ""),
+            language=_language(payload),
         )
         return {"ok": True, **result}
 
@@ -245,6 +304,8 @@ def build_app(runtime) -> Any:
             str(payload.get("emotion") or "normal"),
             str(payload.get("voice") or ""),
             _story_id(payload),
+            instruction=str(payload.get("instruction") or ""),
+            language=_language(payload, "tts_language"),
         )
         return {"ok": bool(result.get("ok")), **result}
 
@@ -274,7 +335,8 @@ def build_app(runtime) -> Any:
                                 status_code=413)
         result = runtime.preview_voice(str(payload.get("sample_text") or ""), audio,
                                        str(payload.get("text") or ""),
-                                       str(payload.get("voice") or ""))
+                                       str(payload.get("voice") or ""),
+                                       language=_language(payload, "tts_language"))
         return {"ok": bool(result.get("ok")), **result}
 
     @app.post("/api/autodraw")
@@ -327,6 +389,7 @@ def _story_meta(story: Dict[str, Any]) -> Dict[str, Any]:
         "warnings": story.get("warnings") or [],
         "character": (story.get("character") or {}).get("name") or "",
         "tagline": (story.get("character") or {}).get("tagline") or "",
+        "ending": story.get("ending") or {},
     }
 
 

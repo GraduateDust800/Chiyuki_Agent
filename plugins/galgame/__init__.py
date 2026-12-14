@@ -21,6 +21,7 @@ from __future__ import annotations
 from src.i18n import make_t as _i18n_make_t
 _i18n_t = _i18n_make_t("galgame")
 
+import json
 import threading
 from typing import Any, Dict, List, Optional
 
@@ -34,7 +35,7 @@ from . import story as story_mod
 from .audio import fetch_pack
 from .autodraw import EMOTION_PROMPTS, AutoDraw
 from .config import (AUDIO_DIR, DATA_DIR, GENERATED_DIR, SAVES_DIR, STATIC_DIR,
-                     TTS_DIR, load_config)
+                     TTS_DIR, load_config, normalise_language)
 from .llm import GalgameLLM
 from .server import GalgameServer, ensure_frontend_ready
 from .store import generated_index, list_saves, load_settings
@@ -229,19 +230,57 @@ class GalgameRuntime:
     def llm_available(self) -> bool:
         return self.llm.available
 
+    def llm_status(self) -> Dict[str, Any]:
+        return self.llm.status()
+    def localize_story(self, story_id: str = "", language: str = "") -> Dict[str, Any]:
+        """Return a translated view without mutating the cached source script."""
+        target = normalise_language(
+            language or (store_mod.load_settings(self.config).get("ui_language")), "zh")
+        story = self.story(story_id)
+        if target == "zh":
+            return story
+        character = self.public_character(str(story.get("id") or story_id))
+        nodes = story.get("nodes") or {}
+        texts: List[str] = []
+        for node in nodes.values():
+            for key in ("text", "hint", "placeholder", "prompt", "custom_hint",
+                        "custom_placeholder"):
+                value = str(node.get(key) or "").strip()
+                if value:
+                    texts.append(value)
+            for option in node.get("options") or []:
+                value = str(option.get("text") or "").strip()
+                if value:
+                    texts.append(value)
+        translated = self.llm.translate(texts, target, character)
+        mapping = dict(zip(texts, translated))
+        view = json.loads(json.dumps(story))
+        for node in (view.get("nodes") or {}).values():
+            for key in ("text", "hint", "placeholder", "prompt", "custom_hint",
+                        "custom_placeholder"):
+                if node.get(key) in mapping:
+                    node[key] = mapping[node[key]]
+            for option in node.get("options") or []:
+                if option.get("text") in mapping:
+                    option["text"] = mapping[option["text"]]
+        return view
+
+
     def talk(self, node: Dict[str, Any], history: List[Dict[str, Any]],
-             text: str, story_id: str = "") -> Dict[str, Any]:
+             text: str, story_id: str = "", language: str = "") -> Dict[str, Any]:
         if not str(text or "").strip():
             return {"text": "（歪头）……主人什么都没说呢。", "emotion": "question"}  # i18n: keep
         character = self.public_character(story_id)
-        result = self.llm.reply(node, history, text, character)
+        result = self.llm.reply(node, history, text, character, language=language)
         result.setdefault("emotion", "normal")
         return result
 
     # ------------------------------------------------------------- AI branch
     def branch(self, story_id: str, node_id: str, action: str,
                history: List[Dict[str, Any]], affection: int = 0,
-               base_bg: str = "", base_bg_prompt: str = "") -> Dict[str, Any]:
+               base_bg: str = "", base_bg_prompt: str = "",
+               ending_request: bool = False, base_cg: bool = False,
+               since_cg: int = 0, language: str = "") -> Dict[str, Any]:
         """Improvise the next beat and remember it in the story graph."""
         target = str(story_id or self.story_id())
         if not bool((self.config.get("branch") or {}).get("enabled", True)):
@@ -253,10 +292,14 @@ class GalgameRuntime:
         node = (story.get("nodes") or {}).get(str(node_id or ""))
         character = self.public_character(target)
         meta = {"id": story.get("id"), "title": story.get("title"),
-                "subtitle": story.get("subtitle")}
+                "subtitle": story.get("subtitle"),
+                "ending": story.get("ending") or {}}
         result = self.llm.branch(node, history, action_text, int(affection or 0),
                                  character, meta,
-                                 base_bg=base_bg, base_bg_prompt=base_bg_prompt)
+                                 base_bg=base_bg, base_bg_prompt=base_bg_prompt,
+                                 ending_request=ending_request,
+                                 base_cg=bool(base_cg),
+                                 since_cg=int(since_cg or 0), language=language)
         nodes = result.get("nodes") or {}
         if nodes:
             cap = int((self.config.get("branch") or {}).get("max_nodes") or 600)
@@ -266,6 +309,32 @@ class GalgameRuntime:
                 if cached is not None:
                     cached.setdefault("nodes", {}).update(nodes)
         return result
+
+    def refine(self, story_id: str, node_id: str, text: str,
+               history: Optional[List[Dict[str, Any]]] = None,
+               affection: int = 0, tone: str = "",
+               bg_prompt: str = "", language: str = "") -> Dict[str, Any]:
+        """Expand a short chosen option into the player's actual move.
+
+        The refined sentence is what the player's own line shows and what feeds
+        the next beat; if the model (or the feature) is unavailable the option
+        text comes back unchanged, so the choice always works.
+        """
+        target = str(story_id or self.story_id())
+        raw = str(text or "").strip()
+        cfg = (self.config.get("branch") or {}).get("refine") or {}
+        if not raw:
+            return {"text": "", "offline": False}
+        if not bool(cfg.get("enabled", True)):
+            return {"text": raw, "offline": False, "disabled": True}
+        story = self.story(target)
+        node = (story.get("nodes") or {}).get(str(node_id or ""))
+        character = self.public_character(target)
+        meta = {"id": story.get("id"), "title": story.get("title"),
+                "subtitle": story.get("subtitle")}
+        return self.llm.refine(raw, node, history or [], int(affection or 0),
+                               character, str(tone or ""), meta,
+                               bg_prompt=str(bg_prompt or ""), language=language)
 
     def clear_branch(self, story_id: str) -> bool:
         target = str(story_id or self.story_id())
@@ -278,7 +347,7 @@ class GalgameRuntime:
                 history: Optional[List[Dict[str, Any]]] = None,
                 affection: int = 0,
                 avoid: Optional[List[str]] = None,
-                bg_prompt: str = "") -> Dict[str, Any]:
+                bg_prompt: str = "", language: str = "") -> Dict[str, Any]:
         """What could the player do right now? (free input helper)"""
         target = str(story_id or self.story_id())
         cfg = (self.config.get("branch") or {}).get("suggest") or {}
@@ -291,7 +360,7 @@ class GalgameRuntime:
                 "subtitle": story.get("subtitle")}
         return self.llm.suggest(node, history or [], int(affection or 0),
                                 character, meta, avoid or [],
-                                bg_prompt=str(bg_prompt or ""))
+                                bg_prompt=str(bg_prompt or ""), language=language)
 
     # -------------------------------------------------------------------- TTS
     def tts_status(self) -> Dict[str, Any]:
@@ -301,18 +370,26 @@ class GalgameRuntime:
         return self.tts.voices(refresh=refresh)
 
     def speak(self, text: str, emotion: str = "normal", voice: str = "",
-              story_id: str = "") -> Dict[str, Any]:
+              story_id: str = "", instruction: str = "", language: str = "") -> Dict[str, Any]:
         chosen = str(voice or "").strip()
         if not chosen:
             chosen = str(self.public_character(story_id).get("voice") or "")
-        return self.tts.speak(text, emotion, chosen)
+        target = normalise_language(
+            language or (store_mod.load_settings(self.config).get("tts_language")), "ja")
+        script = self.llm.translate([str(text or "")], target,
+                                   self.public_character(story_id), emotion, instruction)[0]
+        return self.tts.speak(script, emotion, chosen, instruction)
 
     def clone_voice(self, name: str, audio: Any, text: str = "") -> Dict[str, Any]:
         return self.tts.clone_voice(name, audio, text)
 
     def preview_voice(self, sample_text: str, audio: Any = "", text: str = "",
-                      voice: str = "") -> Dict[str, Any]:
-        return self.tts.preview(sample_text, audio, text, voice)
+                      voice: str = "", language: str = "") -> Dict[str, Any]:
+        target = normalise_language(
+            language or (store_mod.load_settings(self.config).get("tts_language")), "ja")
+        sample = self.llm.translate([str(sample_text or "")], target,
+                                   self.public_character(story_id))[0]
+        return self.tts.preview(sample, audio, text, voice)
 
     def set_voice(self, voice: str) -> Dict[str, Any]:
         return store_mod.save_settings({"tts_voice": str(voice or "")})
@@ -364,6 +441,7 @@ class GalgamePlugin(Plugin):
             self._runtime.config = config
             self._runtime.autodraw.reload(config)
             self._runtime.tts.reload(config)
+            self._runtime.llm.reload(config, self._main_model_config())
             self._runtime._persona_cache.clear()
             self._runtime.invalidate()
         log.info(_i18n_t("galgame_d1f31794c1", "galgame 配置已重新加载"))
@@ -531,6 +609,14 @@ class GalgamePlugin(Plugin):
             else:
                 text += "\n" + _i18n_t("galgame_7b3d8f1a25", "🔊 语音：{0} · {1}",
                                         (voice.get("provider") or ""), (voice.get("error") or _i18n_t("galgame_5f1c8a3d92", "不可用")))
+            text_model = runtime.llm_status()
+            if text_model.get("available"):
+                detail = f"{text_model.get('model') or ''} · {text_model.get('provider') or ''}"
+                if text_model.get("warning"):
+                    detail += f" · {text_model.get('warning')}"
+            else:
+                detail = text_model.get("error") or _i18n_t("galgame_5f1c8a3d92", "不可用")
+            text += "\n" + _i18n_t("galgame_9f3c2a71b4", "🧠 文本模型：{0}", (detail))
             return text
         url = runtime.url()
         if sub == "open" and url:

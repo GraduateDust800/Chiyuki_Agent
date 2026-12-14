@@ -31,9 +31,9 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   bootstrap: () => json<Bootstrap>("/api/bootstrap"),
 
-  story: (id: string) =>
+  story: (id: string, language = "") =>
     json<{ ok: boolean; story: Story; meta: StoryMeta; character: Character }>(
-      `/api/story/${encodeURIComponent(id)}`
+      `/api/story/${encodeURIComponent(id)}${language ? `?language=${encodeURIComponent(language)}` : ""}`
     ),
 
   saves: (storyId = "") =>
@@ -70,6 +70,7 @@ export const api = {
     node_id: string;
     text: string;
     history: unknown;
+    ui_language?: "zh" | "ja";
   }) =>
     json<{ ok: boolean; text: string; emotion: string; offline?: boolean; error?: string }>(
       "/api/free",
@@ -82,20 +83,44 @@ export const api = {
     text: string;
     history: unknown;
     affection: number;
+    ui_language?: "zh" | "ja";
     /** The background currently on screen, so the next beat can stay put. */
     bg?: string;
     bg_prompt?: string;
+    /** Whether the frame on screen is a CG (keeps the sprite out). */
+    cg?: boolean;
+    /** Ask the model to close the story *now* ("生成结局"). */
+    ending?: boolean;
+    /** Beats since the last CG, so the model can pace illustrations. */
+    since_cg?: number;
   }) =>
     json<{ ok: boolean } & BranchBeat>("/api/branch", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
 
+  /** Expand a chosen option into what the player actually says/does. */
+  refine: (payload: {
+    story_id: string;
+    node_id: string;
+    text: string;
+    history: unknown;
+    affection?: number;
+    ui_language?: "zh" | "ja";
+    tone?: string;
+    bg_prompt?: string;
+  }) =>
+    json<{ ok: boolean; text: string; offline?: boolean; disabled?: boolean; error?: string }>(
+      "/api/refine",
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+
   suggest: (payload: {
     story_id: string;
     node_id: string;
     history: unknown;
     affection?: number;
+    ui_language?: "zh" | "ja";
     avoid?: string[];
     bg_prompt?: string;
   }) =>
@@ -105,7 +130,7 @@ export const api = {
     }),
 
   draw: (payload: {
-    kind: "bg" | "sprite";
+    kind: "bg" | "cg" | "sprite";
     prompt?: string;
     emotion?: string;
     scene?: string;
@@ -126,7 +151,15 @@ export const api = {
   ),
 
   // --------------------------------------------------------------- voice
-  ttsSpeak: (payload: { text: string; emotion?: string; voice?: string; story_id?: string }) =>
+  ttsSpeak: (payload: {
+    text: string;
+    emotion?: string;
+    voice?: string;
+    story_id?: string;
+    /** Per-line voice direction; ignored by models without ``instruction``. */
+    instruction?: string;
+    tts_language?: "zh" | "ja";
+  }) =>
     json<{
       ok: boolean;
       url?: string;

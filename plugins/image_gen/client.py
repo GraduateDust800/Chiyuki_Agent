@@ -32,6 +32,10 @@ _STATUS_MESSAGES = {
 _OPTIONAL_FIELDS = (
     "negative_prompt",
     "image_size",
+    # Ark / Doubao Seedream call the resolution field ``size`` and silently
+    # ignore ``image_size`` — leaving the model to pick the aspect ratio from
+    # the prompt (which turns every character-focused CG into a portrait).
+    "size",
     "batch_size",
     "seed",
     "num_inference_steps",
@@ -66,6 +70,19 @@ class ImageClient:
         self.model = str(model or "Kwai-Kolors/Kolors")
         self.timeout = float(timeout or 180.0)
 
+    def _uses_size_field(self, model: str = "") -> bool:
+        """Whether this endpoint expects ``size`` instead of ``image_size``.
+
+        Volcengine Ark's Seedream models accept ``image_size`` without error
+        but ignore it; the real field is ``size``. Sending ``size`` keeps the
+        requested aspect ratio (otherwise Seedream invents one from the prompt
+        and character illustrations come back vertical).
+        """
+        name = str(model or self.model or "").lower()
+        base = str(self.base_url or "").lower()
+        return ("seedream" in name or "volces.com" in base
+                or "ark.cn-beijing" in base)
+
     def generate(self, prompt: str, model: Optional[str] = None,
                  **overrides: Any) -> Dict[str, Any]:
         if not self.api_key:
@@ -76,12 +93,20 @@ class ImageClient:
         if not str(prompt or "").strip():
             raise ImageGenError(_i18n_t("image_gen_4a2e9ede47", "prompt 不能为空。"))
 
+        target_model = str(model or self.model)
         payload: Dict[str, Any] = {
-            "model": str(model or self.model),
+            "model": target_model,
             "prompt": prompt,
         }
+        pending = dict(overrides)
+        if self._uses_size_field(target_model):
+            # Translate the shared ``image_size`` parameter to Ark's ``size``.
+            requested = pending.get("size") or pending.get("image_size")
+            pending.pop("image_size", None)
+            if requested is not None:
+                pending["size"] = requested
         for key in _OPTIONAL_FIELDS:
-            value = overrides.get(key)
+            value = pending.get(key)
             if value is not None:
                 payload[key] = value
 

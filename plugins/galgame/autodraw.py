@@ -55,6 +55,21 @@ _SPRITE_NEGATIVE = (  # i18n: keep
     "bokeh, petals, frame, border"
 )
 
+#: Extra negatives for a CG. An illustration puts people *into* the frame, so
+#: the usual hand/anatomy problems become visible instead of hidden behind the
+#: dialogue box — and a CG must never come back as a comic page or a poster.
+_CG_NEGATIVE = (  # i18n: keep
+    "文字, 字母, 水印, 签名, 台标, logo, 对话框, 分镜, 漫画分格, 边框, 相框, "
+    "海报, 二维码, 拼图, 重复人物, 多余人物, 多余手臂, 多余手指, 畸形手部, "
+    "肢体错位, 低清晰度, 模糊, 裁切, 过曝, "
+    "text, letters, watermark, signature, logo, speech bubble, comic panel, "
+    "frame, border, poster, collage, duplicate person, extra limbs, "
+    "extra fingers, bad hands, deformed, lowres, blurry, cropped, oversaturated"
+)
+
+#: Framing hint appended to a CG prompt (never to a plain background).
+_CG_FRAMING = "日系CG插画，完整构图，人物与背景融为一体，光影统一，无文字无水印"  # i18n: keep
+
 #: Per-emotion prompt fragments used for sprite generation.
 EMOTION_PROMPTS: Dict[str, str] = {  # i18n: keep
     "normal": "平静温和的表情，微微歪头",
@@ -158,7 +173,13 @@ class AutoDraw:
         if self._client is None:
             return {"state": "failed", "reason": self._client_error or "image client unavailable"}
 
-        kind = "sprite" if str(kind).lower().startswith("sprite") else "bg"
+        kind = str(kind or "").strip().lower()
+        if kind.startswith("sprite"):
+            kind = "sprite"
+        elif kind.startswith("cg"):
+            kind = "cg"
+        else:
+            kind = "bg"
         scope = str(scope or "").strip()
         composed = self._compose(kind, prompt, character)
         cache_scope = scope if kind == "sprite" else ""
@@ -280,12 +301,24 @@ class AutoDraw:
             ) if part]
             text = "，".join(parts).replace("，，", "，")
             return text + "，画面中只有角色本人，上半身构图，无文字，无水印"  # i18n: keep
+        if kind == "cg":
+            # A CG is a finished illustration: give the model the framing hint
+            # so it paints one composed picture instead of a wide empty
+            # background with two figures dropped into the corner.
+            body = "，".join(part for part in (prompt, _CG_FRAMING, suffix) if part)
+            return body.replace("，，", "，")
         return f"{prompt}，{suffix}" if suffix else prompt
 
     def _size_for(self, kind: str) -> str:
         draw = self._config.get("autodraw") or {}
-        key = "sprite_size" if kind == "sprite" else "background_size"
-        return str(draw.get(key) or ("768x1152" if kind == "sprite" else "1536x864"))
+        if kind == "sprite":
+            key = "sprite_size"
+        elif kind == "cg":
+            key = "cg_size"
+        else:
+            key = "background_size"
+        default = {"sprite": "896x1152", "cg": "1344x768"}.get(kind, "1216x832")
+        return str(draw.get(key) or default)
 
     def _run(self, key: str, kind: str, prompt: str,
              cache_scope: str = "", scope: str = "") -> None:
@@ -321,7 +354,15 @@ class AutoDraw:
         negative = str(draw.get("negative_prompt") or "").strip()
         if kind == "sprite" and _cutout_enabled(draw):
             negative = "，".join(part for part in (negative, _SPRITE_NEGATIVE) if part)
+        elif kind == "cg":
+            # A CG shows hands, faces and full bodies at illustration scale,
+            # so the shared background negatives are not enough.
+            negative = "，".join(
+                part for part in (negative, _CG_NEGATIVE,
+                                  str(draw.get("cg_negative_prompt") or "").strip())
+                if part)
         negative = negative or None
+        safe_size = {"sprite": "896x1152", "cg": "1344x768"}.get(kind, "1216x832")
         attempts = [
             {
                 "negative_prompt": negative,
@@ -330,8 +371,14 @@ class AutoDraw:
                 "guidance_scale": _opt_float(draw.get("guidance_scale")),
             },
             {"image_size": size},
-            {},
         ]
+        if size != safe_size:
+            # Some APIs (MOSS-Image on SiliconFlow, for one) accept only a fixed
+            # list of resolutions and reject everything else — including the
+            # omission of ``image_size``. Retry once with a known-good size
+            # before giving up.
+            attempts.append({"image_size": safe_size})
+        attempts.append({})
         last_error: Optional[Exception] = None
         for index, extra in enumerate(attempts):
             try:
@@ -339,7 +386,8 @@ class AutoDraw:
             except Exception as exc:
                 last_error = exc
                 if index < len(attempts) - 1:
-                    log.info("galgame 绘图参数被拒绝，简化后重试（%s）", str(exc)[:120])  # i18n: keep
+                    log.info("galgame 绘图参数被拒绝，简化后重试（%s）",  # i18n: keep
+                             str(exc).splitlines()[0][:160])
         raise last_error or RuntimeError("绘图失败")  # i18n: keep
 
     def _save(self, payload: Dict[str, Any], kind: str, prompt: str,

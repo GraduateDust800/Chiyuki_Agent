@@ -37,7 +37,9 @@ import requests
 from src.logger import get_logger
 
 from . import store
-from .config import TTS_DIR, tts_credentials
+from .config import TTS_DIR, tts_credentials, normalise_language
+from . import store, normalise_language
+from . import store
 
 log = get_logger("galgame")
 
@@ -50,6 +52,17 @@ _MAX_TTS_CHARS = 900
 
 _VOICE_CACHE_TTL = 6 * 3600
 _CJK_RE = re.compile(r"[\u3400-\u9fff]")
+
+#: StepFun TTS models that accept a free-form ``instruction`` (语气 / 语速 /
+#: 气息). Older models reject the field, so it is never sent to them.
+INSTRUCTION_MODELS = ("stepaudio-2.5", "stepaudio-3")
+
+
+def supports_instruction(model: str) -> bool:
+    """True when this StepFun TTS model understands a natural-language cue."""
+    name = str(model or "").strip().lower()
+    return bool(name) and name.startswith(INSTRUCTION_MODELS)
+
 
 
 def _latin_name(name: str) -> bool:
@@ -189,7 +202,10 @@ class GalgameTTS:
             "base_url": creds.get("base_url") if provider == "stepfun" else "",
             "voice": str(block.get("voice") or ""),
             "auto_play": bool(block.get("auto_play", True)),
+            "language": normalise_language(store.load_settings(self._config).get("tts_language"), "ja"),
+            "language": normalise_language(store.load_settings(self._config).get("tts_language"), "ja"),
             "clone_supported": provider == "stepfun",
+            "line_instruction": self.line_instruction_supported(provider),
             "cloned_voices": cloned,
             "cache": self._cache_stats(),
             "error": error,
@@ -215,6 +231,12 @@ class GalgameTTS:
 
         block = self._block()
         chosen_voice = str(voice or block.get("voice") or "").strip()
+        # A per-line direction is only meaningful on a model that understands
+        # instructions; everywhere else it is dropped rather than ignored
+        # halfway down the stack.
+        if instruction and not self.line_instruction_supported(provider):
+            log.debug("galgame 当前语音服务不支持逐句配音指示，已忽略")  # i18n: keep
+            instruction = ""
         full_instruction = self._instruction(emotion, instruction)
         key = self._cache_key(provider, chosen_voice, script, full_instruction)
 
@@ -259,14 +281,34 @@ class GalgameTTS:
             gate.set()
 
     def _instruction(self, emotion: str, extra: str = "") -> str:
+        """Compose the natural-language direction for one line.
+
+        Three layers, in order: the global voice of the game, the line's own
+        direction (written by the model), then the per-emotion fragment.
+        """
         block = self._block()
-        base = str(extra or block.get("instruction") or "").strip()
+        base = str(block.get("instruction") or "").strip()
         table = block.get("emotion_instructions") or {}
         fragment = str(table.get(str(emotion or "normal").lower()) or "").strip()
-        if fragment:
-            base = f"{base}{fragment}" if base else fragment
+        line = str(extra or "").strip()
+        parts = [part for part in (base, line, fragment) if part]
         # stepaudio-3-tts caps instruction at 500 characters.
-        return base[:480]
+        return "".join(parts)[:480]
+
+    def line_instruction_supported(self, provider: str = "") -> bool:
+        """Whether a *per-line* voice direction can actually be honoured.
+
+        Only the StepFun TTS models in :data:`INSTRUCTION_MODELS` accept an
+        ``instruction``; the ``tts`` plugin chain has no such field, so a
+        directive would be silently ignored there. The model decides, not the
+        prompt — a script written for a capable model still works elsewhere.
+        """
+        provider = provider or self._resolve_provider()
+        if provider != "stepfun":
+            return False
+        if not bool(self._block().get("line_instruction", True)):
+            return False
+        return supports_instruction(self._creds().get("model") or "")
 
     def _cache_key(self, provider: str, voice: str, text: str, instruction: str) -> str:
         creds = self._creds()
@@ -327,7 +369,7 @@ class GalgameTTS:
             "volume": float(block.get("volume") or 1.0),
             "text_normalization": "enhanced",
         }
-        if instruction and str(creds["model"]).startswith(("stepaudio-2.5", "stepaudio-3")):
+        if instruction and supports_instruction(creds["model"]):
             payload["instruction"] = instruction
         resp = requests.post(
             f"{base}/audio/speech",
@@ -542,7 +584,7 @@ class GalgameTTS:
             }
             if str(text or "").strip():
                 payload["text"] = str(text).strip()[:300]
-            if str(creds.get("model") or "").startswith(("stepaudio-2.5", "stepaudio-3")):
+            if supports_instruction(creds.get("model") or ""):
                 payload["instruction"] = self._instruction("normal")
             resp = requests.post(
                 f"{str(creds['base_url']).rstrip('/')}/audio/voices/preview",

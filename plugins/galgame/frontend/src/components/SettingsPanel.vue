@@ -54,6 +54,8 @@
           :volume="settings.tts_volume"
           :character-voice="characterVoice"
           :clone-model="tts.clone_model"
+          :ui-language="settings.ui_language"
+          :tts-language="settings.tts_language"
           @change="$emit('change', $event)"
         />
 
@@ -70,6 +72,18 @@
               @input="onNumber('text_speed', $event)"
             />
             <span class="val">{{ settings.text_speed === 0 ? "瞬间" : settings.text_speed }}</span>
+          </div>
+          <div class="row">
+            <label>每页行数</label>
+            <input
+              type="range"
+              min="1"
+              max="4"
+              step="1"
+              :value="settings.text_page_lines"
+              @input="onNumber('text_page_lines', $event)"
+            />
+            <span class="val">{{ settings.text_page_lines }} 行</span>
           </div>
           <div class="row">
             <label>自动播放间隔</label>
@@ -154,7 +168,7 @@ function onVolume(key: "bgm_volume" | "sfx_volume", event: Event) {
   audio.playCue("hover", { volume: 0.8 });
 }
 
-function onNumber(key: "text_speed" | "auto_delay", event: Event) {
+function onNumber(key: "text_speed" | "auto_delay" | "text_page_lines", event: Event) {
   const value = Number((event.target as HTMLInputElement).value);
   emit("change", { [key]: value });
 }

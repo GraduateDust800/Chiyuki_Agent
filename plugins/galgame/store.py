@@ -39,6 +39,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "bgm_volume": 0.35,
     "sfx_volume": 0.6,
     "text_speed": 36,          # chars per second; 0 = instant
+    # Long lines are shown page by page; this is how many lines one page holds.
+    "text_page_lines": 2,
     "auto_play": False,
     "auto_delay": 1.6,         # seconds after a line finishes
     "autodraw": True,
@@ -48,8 +50,152 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "tts_auto": True,
     "tts_volume": 0.9,
     "tts_voice": "",           # empty = the story character's own voice
+    # Language: galgame offers only Chinese (zh) and Japanese (ja).
+    # ``ui_language`` is what the player reads; ``tts_language`` is what the
+    # character voice speaks. Default: Chinese text + Japanese voice.
+    "ui_language": "zh",
+    "tts_language": "ja",
     "story": "",               # last story picked on the title screen
 }
+
+#: Settings that only accept one of the two supported language codes.
+_LANGUAGE_SETTINGS = ("ui_language", "tts_language")
+
+
+# ------------------------------------------------------------ save pictures
+#
+# A save points at the picture that was on screen. Those files live in the
+# image cache, which is *not* permanent: ``autodraw.max_images`` trims the
+# oldest ones, and a wiped ``generated/`` folder takes everything with it.
+# Every save therefore pins the pictures it mentions into
+# ``generated/pinned/`` — a subfolder, which the trimmer (files only) and the
+# gallery listing both skip — and records those URLs instead.
+_PIN_DIR = "pinned"
+_GENERATED_PREFIX = "/assets/generated/"
+
+
+def _generated_name(url: str) -> str:
+    """``/assets/generated/pinned/a.png`` -> ``pinned/a.png`` ("" if foreign)."""
+    text = str(url or "").strip()
+    if not text.startswith(_GENERATED_PREFIX):
+        return ""
+    return text[len(_GENERATED_PREFIX):].strip("/")
+
+
+def _is_pinned(name: str) -> bool:
+    return name.startswith(f"{_PIN_DIR}/")
+
+
+def asset_exists(url: str) -> bool:
+    """True when a ``/assets/generated/...`` URL still has its file."""
+    name = _generated_name(url)
+    if not name:
+        return False
+    try:
+        return (GENERATED_DIR / name).is_file()
+    except Exception:
+        return False
+
+
+def pin_generated(url: str) -> str:
+    """Keep a generated picture for a save slot and return its stable URL.
+
+    Hardlinks when possible, so keeping a hundred saves does not multiply the
+    cache on disk. Returns "" when the picture is already gone.
+    """
+    name = _generated_name(url)
+    if not name:
+        return str(url or "")
+    source = GENERATED_DIR / name
+    if _is_pinned(name):
+        return url if asset_exists(url) else ""
+    if not source.is_file():
+        return ""
+    target = GENERATED_DIR / _PIN_DIR / source.name
+    with _LOCK:
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.is_file() or target.stat().st_size != source.stat().st_size:
+                tmp = target.with_name(target.name + ".tmp")
+                try:
+                    tmp.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                try:
+                    tmp.hardlink_to(source)
+                except Exception:
+                    tmp.write_bytes(source.read_bytes())
+                tmp.replace(target)
+        except Exception as exc:
+            log.warning("固定存档图片失败 %s: %s", source.name, exc)  # i18n: keep
+            return url
+    return f"{_GENERATED_PREFIX}{_PIN_DIR}/{source.name}"
+
+
+def pin_scene_assets(state: Dict[str, Any]) -> Dict[str, Any]:
+    """A save's copy of its scene, with every picture replaced by a pinned URL.
+
+    The picture fields are *moved*, never dropped: a background that is still
+    being drawn keeps its prompt (``bgPrompt``) so loading can redraw it.
+    """
+    record = dict(state or {})
+    scene = record.get("scene")
+    if not isinstance(scene, dict):
+        return record
+    scene = dict(scene)
+    for key in ("bgUrl", "cgUrl"):
+        if key in scene:
+            scene[key] = pin_generated(str(scene.get(key) or ""))
+    sprites = scene.get("sprite")
+    if isinstance(sprites, dict):
+        pinned: Dict[str, str] = {}
+        for label, url in sprites.items():
+            value = pin_generated(str(url or ""))
+            if value:
+                pinned[str(label)] = value
+        scene["sprite"] = pinned
+    record["scene"] = scene
+    return record
+
+
+def live_scene(state: Dict[str, Any]) -> Dict[str, Any]:
+    """Load-time view: drop picture URLs whose files no longer exist.
+
+    Everything else (``bgPrompt`` / ``cg`` / ``music`` / the sprite labels) is
+    kept, so the frontend can redraw a missing frame instead of showing black.
+    """
+    record = dict(state or {})
+    scene = record.get("scene")
+    if not isinstance(scene, dict):
+        return record
+    scene = dict(scene)
+    for key in ("bgUrl", "cgUrl"):
+        if key in scene:
+            url = str(scene.get(key) or "")
+            scene[key] = url if url and asset_exists(url) else ""
+    sprites = scene.get("sprite")
+    if isinstance(sprites, dict):
+        scene["sprite"] = {str(label): str(url) for label, url in sprites.items()
+                           if url and asset_exists(str(url))}
+    # Older saves could store a CG composition in ``bgPrompt`` (that is what
+    # made every later scene keep turning into a CG). Restore the plain scene
+    # underneath: move the old picture into the CG slot and redraw the
+    # background from the trimmed description.
+    from .llm import strip_cg_prompt
+
+    original_prompt = str(scene.get("bgPrompt") or "")
+    cleaned = strip_cg_prompt(original_prompt)
+    if cleaned != original_prompt:
+        scene["bgPrompt"] = cleaned
+        old_bg_url = str(scene.get("bgUrl") or "")
+        if original_prompt and not scene.get("cgPrompt"):
+            scene["cgPrompt"] = original_prompt
+            if old_bg_url:
+                scene["cgUrl"] = old_bg_url
+            scene["cg"] = True
+        scene["bgUrl"] = ""
+    record["scene"] = scene
+    return record
 
 
 # --------------------------------------------------------------------- saves
@@ -246,11 +392,24 @@ def load_settings(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
             except (TypeError, ValueError):
                 continue
             data[key] = max(0.0, min(1.0, value))
+    language = (config or {}).get("language")
+    if isinstance(language, dict) and language:
+        from .config import normalise_language
+
+        data["ui_language"] = normalise_language(language.get("ui"), "zh")
+        data["tts_language"] = normalise_language(language.get("tts"), "ja")
     try:
         if SETTINGS_PATH.is_file():
             stored = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
             if isinstance(stored, dict):
-                data.update(stored)
+                for key, value in stored.items():
+                    if key in _LANGUAGE_SETTINGS:
+                        from .config import normalise_language
+
+                        default = DEFAULT_SETTINGS[key]
+                        data[key] = normalise_language(value, default)
+                    else:
+                        data[key] = value
     except Exception:
         pass
     return data
@@ -260,7 +419,12 @@ def save_settings(patch: Dict[str, Any]) -> Dict[str, Any]:
     data = load_settings()
     for key, value in (patch or {}).items():
         if key in DEFAULT_SETTINGS:
-            data[key] = value
+            if key in _LANGUAGE_SETTINGS:
+                from .config import normalise_language
+
+                data[key] = normalise_language(value, DEFAULT_SETTINGS[key])
+            else:
+                data[key] = value
     try:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         SETTINGS_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2),

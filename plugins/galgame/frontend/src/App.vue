@@ -144,6 +144,7 @@ const settings = reactive<BootSettings>({
   bgm_volume: 0.35,
   sfx_volume: 0.6,
   text_speed: 36,
+  text_page_lines: 2,
   auto_play: false,
   auto_delay: 1.6,
   autodraw: true,
@@ -152,6 +153,8 @@ const settings = reactive<BootSettings>({
   tts_auto: true,
   tts_volume: 0.9,
   tts_voice: "",
+  ui_language: "zh",
+  tts_language: "ja",
 });
 
 const audioMode = computed(() => {
@@ -310,6 +313,13 @@ async function refreshSaves() {
 watch(() => boot.value?.story.id, () => void refreshSaves());
 
 function startBgm() {
+  // The AI can move the soundtrack per beat; ``state.music`` remembers the
+  // current mood (and is saved with the slot), so resume it rather than
+  // always snapping back to the main theme.
+  if (game.value) {
+    game.value.applyMusic(game.value.state.music || "theme");
+    return;
+  }
   const cue = boot.value?.audio?.cues?.bgm;
   if (!cue) return;
   void audio.playBed("bgm", cue.url, Math.max(0.08, settings.bgm_volume * 0.9));
@@ -325,6 +335,10 @@ function onSettingsChange(patch: Record<string, unknown>) {
     pushToast(patch.autodraw ? "自动绘图已开启" : "自动绘图已关闭，只显示渐变占位", "info");
   }
   if ("tts_auto" in patch && game.value) game.value.setTts(Boolean(patch.tts_auto));
+  if (("ui_language" in patch || "tts_language" in patch) && game.value && boot.value) {
+    const key = "ui_language" in patch ? "ui_language" : "tts_language";
+    void game.value.setLanguage(key, patch[key] as "zh" | "ja");
+  }
   if ("tts_volume" in patch && game.value) game.value.setVolume(Number(patch.tts_volume));
   if ("tts_voice" in patch && game.value) game.value.setVoice(String(patch.tts_voice));
   void game.value?.saveSettings(patch);

@@ -27,6 +27,8 @@ DYNAMIC_DIR = DATA_DIR / "dynamic"
 TTS_DIR = DATA_DIR / "tts"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STORY_DIR = Path(__file__).resolve().parent / "story"
+# Model presets managed by the WebUI ("模型切换"): data/models/models.json.
+MODELS_PATH = _PROJECT_ROOT / "data" / "models" / "models.json"
 
 DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
     "enabled": True,
@@ -62,6 +64,37 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
         # fragments are appended by the plugin.
         "sprite_prompt": "",
     },
+    # ---- Language ---------------------------------------------------------
+    # Only two languages are offered: Simplified Chinese and Japanese.
+    # ``ui``  — what the player reads (built-in scripts are translated on
+    #           demand; AI continuations are written in it).
+    # ``tts`` — what the voice reads. When the line on screen is not in this
+    #           language it is translated in character (never rewritten).
+    # Both are initial values: the in-game settings panel writes
+    # data/plugin_data/galgame/settings.json and always wins afterwards.
+    "language": {
+        "ui": "zh",
+        "tts": "ja",
+    },
+    # ---- Text generation model (free chat / continuation / suggestions) ----
+    "llm": {
+        # ``follow_main`` — reuse config.json's main_model (default)
+        # ``preset``      — use a named preset from data/models/models.json
+        # ``custom``      — use api_key / base_url / model below
+        "provider": "follow_main",
+        "preset": "",
+        "api_key": "",
+        "base_url": "",
+        "model": "",
+        # Extra request params merged over the resolved model's params. A key
+        # set to null is removed (so {"thinking": null} drops inherited
+        # thinking options instead of trying to send them).
+        "params": {},
+        # 0 / empty = keep the model's own timeout (seconds).
+        "timeout": 0,
+        # null = keep the model's own retry count.
+        "max_retries": None,
+    },
     # ---- Auto illustration ------------------------------------------------
     "autodraw": {
         "enabled": True,
@@ -71,9 +104,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
         "base_url": "",
         "model": "",
         "timeout": 180,
-        # Backgrounds are wide; sprites are portrait.
-        "background_size": "1536x864",
-        "sprite_size": "768x1152",
+        # Backgrounds are wide; sprites are portrait. These defaults are in
+        # the resolution allow-list of MOSS-Image / SiliconFlow; if you change
+        # them keep to: 1024x1024, 832x1216, 1216x832, 896x1152, 1152x896,
+        # 768x1344, 1344x768, 1568x672. Other sizes fall back automatically.
+        "background_size": "1216x832",
+        "sprite_size": "896x1152",
         # Sprites are painted on a flat backdrop and keyed out locally, so the
         # bust can sit in the corner of the dialogue box without a card.
         "sprite_cutout": True,
@@ -91,6 +127,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
         ),
         # Cap the number of generated images kept on disk (0 = unlimited).
         "max_images": 200,
+        # A CG is a full illustration, not a background: it gets its own size
+        # and its own extra negatives (watermarks, comic panels, broken hands).
+        "cg_size": "1344x768",
+        "cg_negative_prompt": "",
         # Reuse a picture whose prompt is nearly identical to a recent one, so
         # a hallway described in two slightly different ways is not repainted.
         "reuse_similar": True,
@@ -136,6 +176,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
         "auto_play": True,
         # Global natural-language direction handed to stepaudio-3-tts.
         "instruction": "用温柔、轻快、带一点俏皮的少女语气朗读，像在跟喜欢的人说话，语速自然。",
+        # Let the *model* add its own direction per line (the ``delivery``
+        # field of a continuation). Only the stepaudio-2.5 / stepaudio-3
+        # series accept an ``instruction``; elsewhere it is dropped.
+        "line_instruction": True,
         # Per-emotion direction appended to the global instruction.
         "emotion_instructions": {
             "normal": "语气平静温柔。",
@@ -175,6 +219,28 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
         # Two scene descriptions this similar are treated as the same place,
         # so an improvised beat never pays for a duplicate illustration.
         "scene_reuse_ratio": 0.72,
+        # Let the model write a third-person narration line that carries the
+        # scene between the player's action and the heroine's reply.
+        "narration": True,
+        # Let the model pick the background-music mood of the beat
+        # (theme / rain / festival / silence).
+        "music": True,
+        # Let the model paint people into the picture. Off = backgrounds only
+        # (the heroine is always shown as her own sprite).
+        "cg": True,
+        # A CG stays on screen while the beats keep revisiting the same frame.
+        # After this many beats it retires and the sprite comes back — a CG
+        # that never leaves freezes the stage and stops the model from
+        # considering new ones. 0 = show a CG for a single beat only.
+        "cg_max_hold": 3,
+        # Minimum beats between two CGs. Requests closer than this are dropped
+        # (so the model cannot turn every scene into an illustration).
+        "cg_min_gap": 3,
+        # Expand a short chosen option into what the player actually does
+        # before it is fed back to the model as the next beat's cause.
+        "refine": {
+            "enabled": True,
+        },
         # "Give me a few ideas": ask the model what the *player* could do next.
         "suggest": {
             "enabled": True,
@@ -193,6 +259,21 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
     # the model (some players dislike the agent advertising the game).
     "tools": True,
 }
+
+
+SUPPORTED_LANGUAGES = ("zh", "ja")
+
+
+def normalise_language(value: Any, default: str = "zh") -> str:
+    """Map user/config values to ``zh`` or ``ja`` (aliases allowed)."""
+    raw = str(value or "").strip().lower()
+    if raw in ("zh", "zh-cn", "zh_cn", "cn", "chinese", "chinese simplified",
+               "中文", "简体中文", "汉语", "国语"):
+        return "zh"
+    if raw in ("ja", "jp", "ja-jp", "ja_jp", "japanese", "日语", "日文",
+               "日本語", "にほんご"):
+        return "ja"
+    return default if default in SUPPORTED_LANGUAGES else "zh"
 
 
 def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
@@ -221,6 +302,12 @@ def load_config(path: Optional[Path] = None) -> Dict[str, Any]:
         user_cfg = {}
     cfg = _deep_merge(DEFAULT_CONFIG, user_cfg)
     _apply_env(cfg)
+    language = cfg.setdefault("language", {})
+    if not isinstance(language, dict):
+        language = {}
+        cfg["language"] = language
+    language["ui"] = normalise_language(language.get("ui"), "zh")
+    language["tts"] = normalise_language(language.get("tts"), "ja")
     return cfg
 
 

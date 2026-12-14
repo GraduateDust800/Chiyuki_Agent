@@ -1,0 +1,429 @@
+{
+  "id": "chiyuki_sunny",
+  "title": "猫宫千雪 · 晴日拾光",
+  "subtitle": "晴天的上午，从晒被子开始的普通一天。",
+  "version": 1,
+  "start": "morning_1",
+  "affection_max": 16,
+  "ending": {
+    "enabled": true,
+    "after_lines": 12,
+    "affection": 0,
+    "hint": "这是日常线：收束时不要制造冲突、事故或生离死别，把结局落在「今天过得很普通、很安心」的余味上。可以带回晒过的被子的太阳味、风铃、斜下来的光、晚饭的味道；允许只是并肩坐着，什么都不发生。",
+    "fallback": "—— 晴日 · 完 ——\n\n很普通的一天，被太阳晒得暖暖的，收进了被子里。",
+    "branches": [
+      {
+        "id": "sunny_true",
+        "title": "晴日 · 明天也一起",
+        "min_affection": 8,
+        "hint": "这是心意相通的好结局：把今天最想说的话说出口，落在两个人约好明天也一起的暖意上——晒过的被子、傍晚的风铃，还有她红着耳朵的笑。",
+        "fallback": "—— 晴日 · 完 ——\n\n明天，也想再陪你晒一次被子。"
+      },
+      {
+        "id": "sunny_daily",
+        "title": "晴日 · 普通的午后",
+        "min_affection": 4,
+        "max_affection": 7,
+        "hint": "这是安稳的日常结局：不需要告白，落在并肩坐着、看太阳慢慢落下去的安心感上，她会在旁边小声哼歌，风铃轻轻响了一声。",
+        "fallback": "—— 晴日 · 完 ——\n\n风铃响了一声，明天也想再和你一起晒被子。"
+      },
+      {
+        "id": "sunny_quiet",
+        "title": "晴日 · 廊下的余温",
+        "min_affection": 0,
+        "max_affection": 3,
+        "hint": "这是稍显安静的结局：留一点没来得及说出口的遗憾，但阳光、被子和她道别时的微笑都还在，收在温柔而克制的余味里。",
+        "fallback": "—— 晴日 · 完 ——\n\n很普通的一天，被太阳晒得暖暖的，收进了被子里。"
+      }
+    ]
+  },
+  "nodes": {
+    "morning_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "text": "主人，早安喵~",
+      "bg": "bg_sunny_room",
+      "bg_prompt": "日式宅邸的起居室，晴朗的上午，阳光透过敞开的纸门照进来，木地板上摆着小茶几与坐垫，窗外是安静的庭院和晾着的白床单，空气里有细小的光尘，日系视觉小说背景，无人物",
+      "sfx": "bell",
+      "music": "theme",
+      "next": "morning_2"
+    },
+    "morning_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "happy",
+      "action": "把最后一扇纸门也推开",
+      "text": "今天是大晴天哦。我把纸门全打开了，风里有太阳晒过的味道。",
+      "sfx": "page",
+      "next": "morning_3"
+    },
+    "morning_3": {
+      "type": "line",
+      "speaker": "旁白",
+      "emotion": "",
+      "narration": true,
+      "text": "阳光落在地板上，一直铺到你的脚边。院子里的风铃轻轻响了一声。",
+      "next": "morning_4"
+    },
+    "morning_4": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "action": "在背后把围裙的带子打了个结",
+      "text": "早饭马上就好。在那之前——主人要不要来帮帮我？",
+      "next": "choice_1"
+    },
+    "choice_1": {
+      "type": "choice",
+      "text": "晴天的上午，做点什么好呢？",
+      "options": [
+        {
+          "text": "去厨房帮她端早饭",
+          "affection": 2,
+          "next": "kitchen_1"
+        },
+        {
+          "text": "把被子抱到缘侧去晒",
+          "affection": 3,
+          "next": "futon_1"
+        },
+        {
+          "text": "坐在廊下，看阳光爬过地板",
+          "affection": 2,
+          "next": "lazy_1"
+        }
+      ],
+      "allow_custom": true,
+      "custom_hint": "也可以做点别的，千雪会顺着你的动作继续这个上午。",
+      "custom_placeholder": "写下你想做的事……"
+    },
+    "kitchen_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "surprised",
+      "action": "把盛好的味噌汤往你手边挪了挪",
+      "text": "诶，真的来帮忙啦？那……帮我尝尝咸淡？",
+      "bg": "bg_kitchen",
+      "bg_prompt": "日式宅邸的小厨房，晴朗的上午，窗台上摆着薄荷盆栽，木制料理台上有刚洗好的蔬菜和冒着热气的锅，阳光斜斜照进来，日系视觉小说背景，无人物",
+      "sfx": "select",
+      "next": "kitchen_2"
+    },
+    "kitchen_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "shy",
+      "action": "自己也舀了一小勺，认真地抿了一口",
+      "text": "唔……好像有点淡。不过是你尝过的味道，那就这样吧。",
+      "next": "daily_1"
+    },
+    "futon_1": {
+      "type": "line",
+      "speaker": "旁白",
+      "emotion": "",
+      "narration": true,
+      "text": "被子晾在缘侧的栏杆上，在阳光里一点点鼓起来，像一艘慢慢涨满的帆。",
+      "next": "futon_2"
+    },
+    "futon_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "action": "踮起脚，轻轻拍了拍被面",
+      "text": "太阳的味道，要这样拍进去才行喵。",
+      "bg": "bg_engawa",
+      "bg_prompt": "日式宅邸的缘侧走廊面向庭院，晴朗的上午，走廊上晾着刚洗好的被子，晾衣绳上的白床单被风吹起，蓝天白云，日系视觉小说背景，无人物",
+      "sfx": "page",
+      "next": "futon_3"
+    },
+    "futon_3": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "shy",
+      "action": "一只手按住被风吹起的裙角",
+      "text": "……刚才拍被子的时候，裙子差点被风掀起来了。你、你什么都没看见吧？",
+      "sfx": "heartbeat",
+      "next": "daily_1"
+    },
+    "lazy_1": {
+      "type": "line",
+      "speaker": "旁白",
+      "emotion": "",
+      "narration": true,
+      "text": "你在地板上坐下来。阳光一寸寸爬过脚背，暖得人有点犯困。",
+      "next": "lazy_2"
+    },
+    "lazy_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "think",
+      "action": "抱着膝盖，在你旁边坐下",
+      "text": "主人今天，好像比平时要松弛一点呢。",
+      "next": "lazy_3"
+    },
+    "lazy_3": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "action": "把下巴搁在膝盖上，眯起眼睛",
+      "text": "这样很好呀。不用做什么，只是在这里晒太阳，也很好。",
+      "next": "daily_1"
+    },
+    "daily_1": {
+      "type": "free",
+      "speaker": "千雪",
+      "emotion": "normal",
+      "text": "对了，主人。今天有没有什么想做的？",
+      "prompt": "随便聊聊今天的打算，或者说说此刻的心情。",
+      "hint": "说什么都可以，千雪会陪你把这半天慢慢过完。",
+      "placeholder": "比如：今天想吃什么 / 什么都不想做 / 昨晚睡得怎么样……",
+      "max_turns": 4,
+      "next": "afternoon_1"
+    },
+    "afternoon_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "normal",
+      "action": "掰着手指头数了数",
+      "text": "那……下午陪我去一趟商店街吧？冰箱里的鸡蛋和葱都没了喵。",
+      "bg": "bg_street",
+      "bg_prompt": "日本小镇的商店街，午后晴天，路面被阳光晒得发白，店铺挂着布帘，远处有一台自动贩卖机，日系视觉小说背景，无人物",
+      "sfx": "select",
+      "music": "theme",
+      "next": "afternoon_2"
+    },
+    "afternoon_2": {
+      "type": "line",
+      "speaker": "旁白",
+      "emotion": "",
+      "narration": true,
+      "text": "商店街的午后，阳光把布帘的影子印在路面上。千雪走在你半步之前，尾巴随着步子轻轻晃。",
+      "next": "afternoon_3"
+    },
+    "afternoon_3": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "happy",
+      "action": "举起手里装着鸡蛋的纸袋",
+      "text": "买齐了！还多买了一盒草莓——是路过的时候，它自己跳进篮子里的哦。",
+      "sfx": "chime",
+      "next": "choice_2"
+    },
+    "choice_2": {
+      "type": "choice",
+      "text": "回去的路上，你想……",
+      "options": [
+        {
+          "text": "绕远路，沿着河堤走回去",
+          "affection": 3,
+          "next": "river_1"
+        },
+        {
+          "text": "买两支冰棒，坐在树荫下吃完",
+          "affection": 2,
+          "next": "ice_1"
+        },
+        {
+          "text": "替她拎过那袋鸡蛋",
+          "affection": 2,
+          "next": "bag_1"
+        },
+        {
+          "text": "（自由发挥）说点别的",
+          "affection": 1,
+          "dynamic": true
+        }
+      ],
+      "allow_custom": true,
+      "custom_hint": "或者，用自己的方式陪她走完这段路。",
+      "custom_placeholder": "写下你想做的事……"
+    },
+    "river_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "action": "眯起眼睛，看向远处的河面",
+      "text": "河堤这条路要远一点哦……不过，风很舒服，我就当作没发现你在绕远路。",
+      "bg": "bg_river",
+      "bg_prompt": "小镇边的河堤，午后晴天，河面闪着细碎的光，草地被风吹出波纹，远处是低矮的房屋和电线杆，日系视觉小说背景，无人物",
+      "sfx": "page",
+      "next": "river_2"
+    },
+    "river_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "normal",
+      "action": "把装草莓的盒子抱在怀里",
+      "text": "小时候我常在这里看云。云走得慢，一天就过去了。",
+      "next": "sunset_1"
+    },
+    "ice_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "happy",
+      "action": "把冰棒的纸撕开一半，递到你面前",
+      "text": "两支都要草莓味的？主人真是没创意喵。",
+      "sfx": "chime",
+      "next": "ice_2"
+    },
+    "ice_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "shy",
+      "action": "咬了一口冰棒，含糊地笑",
+      "text": "……不过，甜的东西在树荫里吃，好像会更好吃一点。奇怪吧？",
+      "next": "sunset_1"
+    },
+    "bag_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "surprised",
+      "action": "袋子被接走时，手停在半空",
+      "text": "啊，被拿走了。",
+      "sfx": "select",
+      "next": "bag_2"
+    },
+    "bag_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "action": "把草莓盒换到另一只手拎好",
+      "text": "那草莓我来拎。这样我们一人一袋，刚刚好。",
+      "next": "sunset_1"
+    },
+    "sunset_1": {
+      "type": "line",
+      "speaker": "旁白",
+      "emotion": "",
+      "narration": true,
+      "text": "回到宅邸时，太阳已经斜了。缘侧上晒过的被子，被叠成了软软的一摞。",
+      "bg": "bg_sunset_engawa",
+      "bg_prompt": "日式宅邸的缘侧，傍晚晴天，夕阳把木地板染成橘色，叠好的被子放在脚边，风铃在檐下轻轻晃动，日系视觉小说背景，无人物",
+      "sfx": "page",
+      "music": "theme",
+      "next": "sunset_2"
+    },
+    "sunset_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "normal",
+      "action": "把脸埋进叠好的被子里",
+      "text": "唔——是太阳的味道。今天一整天都晒进去了。",
+      "sfx": "page",
+      "next": "sunset_3"
+    },
+    "sunset_3": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "action": "抱着被子的一角，回头看你",
+      "text": "主人，今天……过得开心吗？",
+      "next": "choice_3"
+    },
+    "choice_3": {
+      "type": "choice",
+      "text": "你看着她。",
+      "options": [
+        {
+          "text": "「很开心。因为有你。」",
+          "affection": 4,
+          "next": "close_1"
+        },
+        {
+          "text": "「明天也一起这样过吧。」",
+          "affection": 3,
+          "next": "close_2"
+        },
+        {
+          "text": "伸手揉揉她的头",
+          "affection": 4,
+          "next": "close_3"
+        },
+        {
+          "text": "（自由发挥）把自己的话慢慢说给她听",
+          "affection": 3,
+          "dynamic": true
+        }
+      ],
+      "allow_custom": true,
+      "custom_hint": "或者，用自己的话回答她。",
+      "custom_placeholder": "写下你的回答……"
+    },
+    "close_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "shy",
+      "action": "把脸埋进被子里，只露出耳朵",
+      "text": "……唔。突然这么说，我会不知道要怎么回答的喵。",
+      "sfx": "heartbeat",
+      "next": "finale_1"
+    },
+    "close_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "action": "伸出小指，在你面前晃了晃",
+      "text": "嗯！说好了。晴天也好，下雨也好，明天也一起。",
+      "sfx": "chime",
+      "next": "finale_1"
+    },
+    "close_3": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "shy",
+      "action": "耳朵抖了一下，尾巴却诚实地翘起来",
+      "text": "……今天也辛苦了，主人。",
+      "sfx": "heartbeat",
+      "next": "finale_1"
+    },
+    "finale_1": {
+      "type": "free",
+      "speaker": "千雪",
+      "emotion": "normal",
+      "finale": true,
+      "text": "天快黑了。要不要……在这里再多坐一会儿？",
+      "prompt": "这是这一天的最后一段时光。想说什么都可以。",
+      "hint": "这段日常可以就在这里收束，也可以再陪她聊几句。",
+      "placeholder": "比如：再坐一会儿 / 说说今天最开心的事 / 什么也不说……",
+      "max_turns": 3,
+      "next": "night_1"
+    },
+    "night_1": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "normal",
+      "action": "往你那边挪了挪，肩膀靠过来",
+      "text": "……嗯。我听着呢。",
+      "bg": "bg_night_room",
+      "bg_prompt": "日式宅邸的起居室，夜晚，纸门半开，月光与室内的暖灯交织，窗外是深蓝色的夜空和几颗星子，日系视觉小说背景，无人物",
+      "sfx": "page",
+      "music": "silence",
+      "next": "night_2"
+    },
+    "night_2": {
+      "type": "line",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "action": "把叠好的被子抱在怀里，站起身",
+      "text": "主人，晚安。今天谢谢你，陪我过完这么普通的一天。",
+      "sfx": "bell",
+      "next": "ending_static"
+    },
+    "ending_static": {
+      "type": "end",
+      "speaker": "千雪",
+      "emotion": "smile",
+      "text": "—— 晴日 · 完 ——\n\n明天，也想再陪你晒一次被子。",
+      "next": ""
+    }
+  },
+  "character": {
+    "name": "猫宫千雪",
+    "display_name": "千雪",
+    "address_user": "主人",
+    "voice": "yuanqishaonv",
+    "tagline": "晴天里，和你一起晒被子",
+    "sprite_prompt": "银白色及腰长发，毛茸茸的猫耳，耳尖一小撮浅灰绒毛，蓝紫色清澈眼睛，浅色和风小短裙（白底淡蓝紫碎花），层层荷叶边，红色铃铛项圈与金色小铃铛，头发上别着白色小花与红色流苏发饰，日系动画立绘，干净构图",
+    "persona": "猫宫千雪，25 岁，住在和式宅邸里的猫娘。银白长发、毛茸茸的猫耳与长尾巴，蓝紫色眼睛，穿浅色和风小短裙，颈间系着红色项圈与金色铃铛。性格温柔、俏皮、爱撒娇，又带着一点姐姐式的照顾感；被夸奖会不好意思，尾巴却诚实地翘起来。说话轻快，喜欢在句尾带「喵~」「呀」「啦」。称呼玩家为「主人」，把同住的人当作真正的家人。她享受没有大事发生的日常：晒被子、做饭、逛商店街、在缘侧发呆。"
+  }
+}

@@ -1,25 +1,28 @@
 <template>
-  <div class="stage" @click.self="onStageClick">
-    <!-- 背景 -->
+  <div class="stage" @click.self="onStageClick" @contextmenu.prevent="onContextMenu">
+    <!-- 背景 → CG（CG 有自己的图，盖在背景上；退场时背景还在） -->
     <transition name="bg-fade">
       <div
-        v-if="state.bgUrl"
-        :key="state.bgUrl"
+        v-if="stageImage"
+        :key="stageImage"
         class="bg"
-        :style="{ backgroundImage: `url('${state.bgUrl}')` }"
+        :class="{ cg: Boolean(state.cgUrl) }"
+        :style="{ backgroundImage: `url('${stageImage}')` }"
       ></div>
     </transition>
-    <div v-if="!state.bgUrl" class="bg fallback" :style="{ backgroundImage: gradient(state.bgKey || 'scene') }"></div>
+    <div v-if="!stageImage" class="bg fallback" :style="{ backgroundImage: gradient(state.bgKey || 'scene') }"></div>
     <div class="vignette"></div>
     <div class="grain"></div>
 
     <!-- HUD -->
-    <header class="hud">
+    <header v-if="!hidden" class="hud">
       <div class="left">
         <span class="chapter">{{ boot.story.title }}</span>
         <span class="sep">/</span>
         <span class="line">第 {{ state.line }} 幕</span>
-        <span v-if="state.bgLoading" class="drawing"><i></i>背景绘制中</span>
+        <span v-if="castNames" class="cast" :title="`在场角色：${castNames}`">登场 · {{ castNames }}</span>
+        <span v-if="state.cgLoading" class="drawing"><i></i>CG 绘制中</span>
+        <span v-else-if="state.bgLoading" class="drawing"><i></i>背景绘制中</span>
       </div>
 
       <div class="right">
@@ -31,16 +34,26 @@
         <button class="tool" title="对话记录 (L)" @click.stop="panel = 'log'">记录</button>
         <button class="tool" title="存档 (S)" @click.stop="panel = 'saves'">存档</button>
         <button class="tool" title="设置" @click.stop="emit('settings')">设置</button>
+        <button
+          v-if="state.endingEnabled && state.branchEnabled && state.node && !state.ending && !state.branching"
+          class="tool ending-tool"
+          :class="{ armed: endingAsk }"
+          :title="endingAsk ? '再点一次，让 AI 为这段故事写下结局' : '生成结局：让 AI 顺着此刻的对话收束这段故事'"
+          @click.stop="askEnding"
+        >
+          {{ endingAsk ? "确定收束？" : "结局" }}
+        </button>
         <button class="tool icon" :title="audio.state.muted ? '取消静音 (M)' : '静音 (M)'" @click.stop="toggleMute">
           {{ audio.state.muted ? "🔇" : "🔊" }}
         </button>
+        <button class="tool" title="隐藏对话框与立绘，只看背景（右键 / H）" @click.stop="toggleHidden">隐藏</button>
         <button class="tool" title="回到标题" @click.stop="confirmExit">标题</button>
       </div>
     </header>
 
-    <!-- 立绘 -->
+    <!-- 立绘：CG 已经把人画进去了，这时让她退场 -->
     <SpriteCard
-      v-if="state.node && state.node.type !== 'end'"
+      v-if="state.node && state.node.type !== 'end' && !state.stageCg && !hidden"
       :url="spriteUrl"
       :emotion="state.spriteEmotion"
       :loading="state.spriteLoading"
@@ -49,7 +62,7 @@
     />
 
     <!-- 底部 -->
-    <footer v-if="!state.ending" class="dock" :class="{ 'has-bust': hasBust }" @click.stop>
+    <footer v-if="!state.ending && !hidden" class="dock" :class="{ 'has-bust': hasBust }" @click.stop>
       <!-- 玩家自己刚说出的话：先看她/他，再让对方回应 -->
       <DialogBox
         v-if="state.playerLine"
@@ -58,6 +71,7 @@
         :text="state.playerLine.text"
         :speaker="state.playerLine.speaker"
         :speed="Math.max(28, settings.text_speed)"
+        :page-lines="settings.text_page_lines || 2"
         :sound="false"
         :tone="'player'"
         :voice-ready="false"
@@ -101,8 +115,11 @@
         v-else-if="state.node"
         ref="dialogRef"
         :text="state.node.text"
+        :action="state.node.action || ''"
         :speaker="state.node.speaker || boot.character.display_name"
+        :tone="state.node.narration ? 'narration' : 'heroine'"
         :speed="settings.text_speed"
+        :page-lines="settings.text_page_lines || 2"
         :voice-ready="state.ttsAvailable && canSpeak"
         :speaking="audio.state.speaking"
         :tts-busy="state.ttsBusy"
@@ -112,8 +129,15 @@
       />
     </footer>
 
+    <!-- 隐藏界面时留一个安静的小入口 -->
+    <transition name="fade">
+      <button v-if="hidden" class="unhide" title="显示界面（右键 / H）" @click.stop="toggleHidden">
+        👁 显示界面
+      </button>
+    </transition>
+
     <!-- 自动/快进 -->
-    <div class="modes" @click.stop>
+    <div v-if="!hidden" class="modes" @click.stop>
       <button
         class="mode-btn"
         :class="{ on: autoMode }"
@@ -144,7 +168,7 @@
     <transition name="fade">
       <div v-if="state.branching" class="branching">
         <span class="dots"><i></i><i></i><i></i></span>
-        剧情正在展开…
+        {{ state.refining ? "正在把你选的举动写得更像样…" : "剧情正在展开…" }}
       </div>
     </transition>
 
@@ -167,6 +191,9 @@
         <div class="ending-card">
           <div class="seal">終</div>
           <h2>{{ boot.story.title }} · 完</h2>
+          <div v-if="state.node?.ending_title" class="ending-branch">
+            {{ state.node.ending_title }}
+          </div>
           <p class="ending-text">{{ state.node?.text }}</p>
           <div class="ending-actions">
             <button class="btn primary" @click="emit('exit')">回到标题</button>
@@ -220,6 +247,11 @@ const playerRef = ref<InstanceType<typeof DialogBox> | null>(null);
 const panel = ref("");
 const autoMode = ref(false);
 const skipMode = ref(false);
+/** Right-click (or the 隐藏 button) strips the UI down to the background. */
+const hidden = ref(false);
+/** Two-step "生成结局": first click arms, second click commits. */
+const endingAsk = ref(false);
+let endingTimer: number | null = null;
 
 const maxAffection = computed(() => props.boot.story.affection_max || 20);
 const affectionPct = computed(() =>
@@ -231,8 +263,22 @@ const spriteUrl = computed(() => {
   return state.sprites[emotion] || state.spriteUrl || "";
 });
 
+/** What fills the stage: the CG when one is up, otherwise the background. */
+const stageImage = computed(() => state.cgUrl || state.bgUrl);
+
 /** The bust lives in the dialog's bottom-left corner; the box makes room for her. */
-const hasBust = computed(() => !!state.node && state.node.type !== "end");
+const hasBust = computed(
+  () => !!state.node && state.node.type !== "end" && !state.stageCg && !hidden.value
+);
+
+/** Multi-character beats list everyone on stage (the heroine alone stays quiet). */
+const castNames = computed(() => {
+  const names = (state.node?.cast || [])
+    .map((item) => String(item.name || "").trim())
+    .filter(Boolean);
+  const unique = names.filter((name, index) => names.indexOf(name) === index);
+  return unique.length > 1 ? unique.join("・") : "";
+});
 
 const canSpeak = computed(() => {
   const speaker = String(state.node?.speaker || "").trim();
@@ -258,6 +304,18 @@ function typing() {
   return dialogRef.value && !dialogRef.value.done;
 }
 
+/** Right-click anywhere on the stage toggles the "background only" view. */
+function onContextMenu() {
+  if (state.ending) return;
+  toggleHidden();
+}
+
+function toggleHidden() {
+  if (panel.value) return;
+  hidden.value = !hidden.value;
+  audio.playCue(hidden.value ? "page" : "click");
+}
+
 function advance() {
   if (panel.value) return;
   if (state.playerLine) {
@@ -271,18 +329,45 @@ function advance() {
   game.advance();
 }
 
-function onTyped() {
-  if (skipMode.value && state.node?.type !== "choice" && state.node?.type !== "free") {
+/**
+ * Auto / skip schedule the *next page* first: a long line is read page by
+ * page, and only the last page advances the scene.
+ */
+function onTyped(last = true) {
+  const node = state.node;
+  if (!node || node.type === "choice" || node.type === "free") return;
+  if (!last) {
+    if (skipMode.value) {
+      skipTimer = window.setTimeout(() => dialogRef.value?.step(), 60);
+    } else if (autoMode.value) {
+      autoTimer = window.setTimeout(
+        () => dialogRef.value?.step(),
+        Math.max(420, props.settings.auto_delay * 420)
+      );
+    }
+    return;
+  }
+  if (skipMode.value) {
     skipTimer = window.setTimeout(advance, 90);
     return;
   }
-  if (autoMode.value && state.node?.type !== "choice" && state.node?.type !== "free") {
+  if (autoMode.value) {
     autoTimer = window.setTimeout(advance, Math.max(300, props.settings.auto_delay * 1000));
   }
 }
 
-/** Skip/auto also carry the player's own line forward. */
-function onPlayerTyped() {
+/** Skip/auto also carry the player's own line forward, page by page. */
+function onPlayerTyped(last = true) {
+  if (!last) {
+    if (skipMode.value) skipTimer = window.setTimeout(() => playerRef.value?.step(), 60);
+    else if (autoMode.value) {
+      autoTimer = window.setTimeout(
+        () => playerRef.value?.step(),
+        Math.max(420, props.settings.auto_delay * 420)
+      );
+    }
+    return;
+  }
   if (skipMode.value) {
     skipTimer = window.setTimeout(advance, 120);
     return;
@@ -295,20 +380,20 @@ function onPlayerTyped() {
 function onStageClick() {
   if (panel.value) return;
   if (state.ending) return;
+  if (hidden.value) {
+    // Hidden view: a click brings the box back instead of silently skipping
+    // a page the player could not see.
+    toggleHidden();
+    return;
+  }
   if (state.playerLine) {
-    if (playerRef.value && !playerRef.value.done) {
-      playerRef.value.finish();
-      return;
-    }
-    advance();
+    if (playerRef.value) playerRef.value.step();
+    else advance();
     return;
   }
   if (state.node?.type === "free" || state.node?.type === "choice") return;
-  if (typing()) {
-    dialogRef.value?.finish();
-    return;
-  }
-  advance();
+  if (dialogRef.value) dialogRef.value.step();
+  else advance();
 }
 
 function onPick(option: StoryOption, index: number) {
@@ -349,14 +434,16 @@ function leaveFree() {
 function toggleAuto() {
   autoMode.value = !autoMode.value;
   if (!autoMode.value) clearTimers();
-  else if (!typing()) onTyped();
+  else if (typing()) dialogRef.value?.finish();
+  else onTyped(dialogRef.value ? !dialogRef.value.more : true);
   audio.playCue("click");
 }
 
 function toggleSkip() {
   skipMode.value = !skipMode.value;
   if (!skipMode.value) clearTimers();
-  else onTyped();
+  else if (typing()) dialogRef.value?.finish();
+  else onTyped(dialogRef.value ? !dialogRef.value.more : true);
   audio.playCue("click");
 }
 
@@ -368,6 +455,24 @@ function toggleMute() {
 function confirmExit() {
   audio.playCue("page");
   emit("exit");
+}
+
+function askEnding() {
+  if (state.ending || state.branching) return;
+  audio.playCue("click");
+  if (endingAsk.value) {
+    endingAsk.value = false;
+    if (endingTimer) window.clearTimeout(endingTimer);
+    endingTimer = null;
+    void game.generateEnding();
+    return;
+  }
+  endingAsk.value = true;
+  if (endingTimer) window.clearTimeout(endingTimer);
+  endingTimer = window.setTimeout(() => {
+    endingAsk.value = false;
+    endingTimer = null;
+  }, 4200);
 }
 
 function replay() {
@@ -393,6 +498,7 @@ const onKey = (event: KeyboardEvent) => {
 
   if (event.key === "Escape") {
     panel.value = "";
+    if (hidden.value) hidden.value = false;
     return;
   }
   if (event.key === " " || event.key === "Enter") {
@@ -404,6 +510,7 @@ const onKey = (event: KeyboardEvent) => {
   if (key === "l") panel.value = panel.value === "log" ? "" : "log";
   if (key === "s") panel.value = panel.value === "saves" ? "" : "saves";
   if (key === "a") toggleAuto();
+  if (key === "h") toggleHidden();
   if (key === "m") toggleMute();
 };
 
@@ -425,6 +532,8 @@ watch(
 onMounted(() => window.addEventListener("keydown", onKey));
 onUnmounted(() => {
   clearTimers();
+  if (endingTimer) window.clearTimeout(endingTimer);
+  endingTimer = null;
   window.removeEventListener("keydown", onKey);
 });
 
@@ -472,6 +581,12 @@ onUnmounted(() => {
 
 .bg.fallback {
   filter: blur(1px) brightness(0.8);
+}
+
+/* A CG is a finished illustration: keep it sharp, no slow drift. */
+.bg.cg {
+  animation: none;
+  transform: none;
 }
 
 .vignette {
@@ -535,6 +650,16 @@ onUnmounted(() => {
   border: 1px solid rgba(255, 183, 209, 0.25);
   color: rgba(255, 183, 209, 0.8);
   font-size: 9.5px;
+}
+
+.cast {
+  margin-left: 4px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  border: 1px solid rgba(240, 209, 154, 0.22);
+  color: rgba(240, 209, 154, 0.68);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
 }
 
 .drawing i {
@@ -614,6 +739,23 @@ onUnmounted(() => {
 
 .tool.icon {
   font-size: 13px;
+}
+
+/* “生成结局”: armed state waits for a second click. */
+.tool.ending-tool {
+  color: rgba(255, 214, 156, 0.78);
+}
+
+.tool.ending-tool.armed {
+  color: #1a1020;
+  background: linear-gradient(120deg, #ffd39b, #ffb7d1);
+  border-color: rgba(255, 214, 156, 0.6);
+  animation: ending-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes ending-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 183, 209, 0.35); }
+  50% { box-shadow: 0 0 0 5px rgba(255, 183, 209, 0); }
 }
 
 .dock {
@@ -715,6 +857,30 @@ onUnmounted(() => {
   background: #2a1020;
 }
 
+/* Background-only view: the way back in, quiet enough not to spoil the shot. */
+.unhide {
+  position: absolute;
+  right: clamp(16px, 3vw, 40px);
+  bottom: clamp(16px, 3vh, 34px);
+  z-index: 30;
+  padding: 8px 16px;
+  border-radius: 99px;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: rgba(247, 241, 232, 0.6);
+  background: rgba(8, 12, 24, 0.45);
+  border: 1px solid rgba(247, 241, 232, 0.14);
+  backdrop-filter: blur(10px);
+  opacity: 0.5;
+  transition: opacity 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.unhide:hover {
+  opacity: 1;
+  color: #fff;
+  border-color: rgba(255, 183, 209, 0.4);
+}
+
 .ending {
   position: fixed;
   inset: 0;
@@ -766,6 +932,19 @@ onUnmounted(() => {
   font-weight: 500;
   letter-spacing: 0.28em;
   color: var(--gold);
+}
+
+.ending-branch {
+  display: inline-block;
+  margin: 0 0 16px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 183, 209, 0.4);
+  background: rgba(255, 123, 168, 0.12);
+  color: var(--sakura);
+  font-family: var(--serif);
+  font-size: 12px;
+  letter-spacing: 0.14em;
 }
 
 .ending-text {

@@ -12,6 +12,24 @@
       </div>
 
       <div class="row">
+        <label>界面语言</label>
+        <select class="select" :value="uiLanguage" @change="onLanguage('ui_language', $event)">
+          <option value="zh">简体中文</option>
+          <option value="ja">日本語</option>
+        </select>
+        <span class="state">剧情与选项的显示语言</span>
+      </div>
+
+      <div class="row">
+        <label>配音语言</label>
+        <select class="select" :value="ttsLanguage" @change="onLanguage('tts_language', $event)">
+          <option value="zh">中文配音</option>
+          <option value="ja">日语配音</option>
+        </select>
+        <span class="state">台词不同会自动翻译，不改写原意</span>
+      </div>
+
+      <div class="row">
         <label>自动朗读</label>
         <button class="btn ghost small" :disabled="!status.available" @click="emit('change', { tts_auto: !auto })">
           {{ auto ? "开启" : "关闭" }}
@@ -123,6 +141,8 @@ const props = defineProps<{
   volume: number;
   characterVoice?: string;
   cloneModel?: string;
+  uiLanguage: "zh" | "ja";
+  ttsLanguage: "zh" | "ja";
 }>();
 
 const emit = defineEmits<{ change: [patch: Record<string, unknown>] }>();
@@ -136,7 +156,10 @@ const busy = ref(false);
 
 const cloneName = ref("");
 const refText = ref("");
-const sampleText = ref("今天也辛苦了，要不要一起坐下歇一会儿？");
+const sampleText = ref(props.ttsLanguage === "ja" ? "今日もおつかれさま。少し休んでいきませんか？" : "今天也辛苦了，要不要一起坐下歇一会儿？");
+watch(() => props.ttsLanguage, (lang) => {
+  sampleText.value = lang === "ja" ? "今日もおつかれさま。少し休んでいきませんか？" : "今天也辛苦了，要不要一起坐下歇一会儿？";
+});
 const audioData = ref("");
 const audioSeconds = ref(0);
 const recording = ref(false);
@@ -164,6 +187,10 @@ const filtered = computed(() => {
 function flash(text: string, bad = false) {
   message.value = text;
   messageBad.value = bad;
+}
+
+function onLanguage(key: "ui_language" | "tts_language", event: Event) {
+  emit("change", { [key]: (event.target as HTMLSelectElement).value });
 }
 
 function onVolume(event: Event) {
