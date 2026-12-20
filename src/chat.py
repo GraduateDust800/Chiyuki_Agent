@@ -29,6 +29,7 @@ from .workspace import bind_workspace, current_workspace, normalize_workspace
 from .session_context import bind_mode, bind_profile, bind_session
 from .permissions import ROLE_ADMIN, bind_role
 from .reply_blocks import blocks_section, rich_blocks_style
+from .prompt_placeholders import build_context, render_prompt
 from .usage import usage_stats
 from .logger import get_logger
 from .cancellation import TurnCancel
@@ -668,6 +669,32 @@ class ChatSession:
             return character_id, system_prompt
         return self.main_client.character_id, self.main_client.system_prompt
 
+    def _render_persona(self, system_prompt: str, character_id: str) -> str:
+        """Expand ``{PLACEHOLDER}`` tokens in the persona's system prompt.
+
+        The raw text stays untouched in config.json / personas.json (that is
+        what the admin pages show); only the copy sent to the model is
+        rendered, on every build, so clock tokens such as ``{TIME}`` and
+        session-dependent ones such as ``{WORKSPACE}`` are always current.
+        """
+        if not system_prompt or "{" not in system_prompt:
+            return system_prompt or ""
+        profile = getattr(self, "_profile", None)
+        mode = getattr(self, "_mode", None)
+        try:
+            model = self._effective_main_client().model
+        except Exception:
+            model = getattr(self.main_client, "model", "") or ""
+        context = build_context(
+            character_id=character_id or "",
+            bot_name=getattr(profile, "bot_name", "") if profile is not None else "",
+            model=model,
+            mode=getattr(mode, "id", "") or "" if mode is not None else "",
+            mode_name=getattr(mode, "name", "") or "" if mode is not None else "",
+            workspace=getattr(self, "_workspace", "") or "",
+        )
+        return render_prompt(system_prompt, context)
+
     def _main_model_override(self) -> Optional[dict]:
         """Connection overrides from the profile and this session's model choice."""
         from .model_presets import FOLLOW_CONFIG_ID, get_model_manager
@@ -915,6 +942,7 @@ class ChatSession:
         with bind_workspace(self.workspace):
             workspace = current_workspace()
         character_id, system_prompt = self._active_persona()
+        system_prompt = self._render_persona(system_prompt, character_id)
         mode = getattr(self, "_mode", None)
         mode_section = ""
         if mode is not None:

@@ -363,15 +363,21 @@ class AutoDraw:
                 if part)
         negative = negative or None
         safe_size = {"sprite": "896x1152", "cg": "1344x768"}.get(kind, "1216x832")
-        attempts = [
-            {
-                "negative_prompt": negative,
-                "image_size": size,
+        first_attempt = {
+            "negative_prompt": negative,
+            "image_size": size,
+        }
+        if _sampling_params_supported(
+                model or getattr(self._client, "model", ""),
+                getattr(self._client, "base_url", "")):
+            first_attempt.update({
                 "num_inference_steps": _opt_int(draw.get("num_inference_steps")),
                 "guidance_scale": _opt_float(draw.get("guidance_scale")),
-            },
-            {"image_size": size},
-        ]
+            })
+        # Seedream / Ark reject these sampling knobs outright. Do not send them
+        # even when an old config still contains values: otherwise every single
+        # picture wastes a guaranteed 400 round trip before the fallback succeeds.
+        attempts = [first_attempt, {"image_size": size}]
         if size != safe_size:
             # Some APIs (MOSS-Image on SiliconFlow, for one) accept only a fixed
             # list of resolutions and reject everything else — including the
@@ -387,7 +393,7 @@ class AutoDraw:
                 last_error = exc
                 if index < len(attempts) - 1:
                     log.info("galgame 绘图参数被拒绝，简化后重试（%s）",  # i18n: keep
-                             str(exc).splitlines()[0][:160])
+                             " / ".join(str(exc).splitlines())[:360])
         raise last_error or RuntimeError("绘图失败")  # i18n: keep
 
     def _save(self, payload: Dict[str, Any], kind: str, prompt: str,
@@ -455,6 +461,19 @@ def _backdrop_phrase(draw: Dict[str, Any]) -> str:
         f"纯{name}（{hex_color}）纯色背景，背景完全均匀、无渐变、无阴影、"
         "无景物、无地面投影"
     )
+
+
+def _sampling_params_supported(model: Any, base_url: Any = "") -> bool:
+    """Whether the endpoint accepts Kolors-style sampling knobs.
+
+    Ark's Seedream API returns HTTP 400 for ``guidance_scale`` (and some
+    versions also reject ``num_inference_steps``). Filter them before the
+    first request instead of relying on a guaranteed-failing retry.
+    """
+    model_name = str(model or "").lower()
+    endpoint = str(base_url or "").lower()
+    return not ("seedream" in model_name or "volces.com" in endpoint
+                or "ark.cn-beijing" in endpoint)
 
 
 def _opt_int(value: Any) -> Optional[int]:

@@ -286,12 +286,67 @@ export interface HistoryEntry {
   at?: number;
 }
 
+/** One frame of a playthrough: from this log entry on, the stage looked like this. */
+export interface SceneMark {
+  /** Index of the first ``history`` entry shown in this scene. */
+  at: number;
+  bg?: string;
+  bgPrompt?: string;
+  bgUrl?: string;
+  cg?: boolean;
+  cgPrompt?: string;
+  cgUrl?: string;
+}
+
+/** A playthrough that reached an ending, archived under 绘卷回廊 · 场景回顾. */
+export interface ReplaySummary {
+  id: string;
+  story_id: string;
+  story_title: string;
+  character: string;
+  ended_at: string;
+  ending_title: string;
+  ending_branch: string;
+  /** The ending line, clipped. */
+  preview: string;
+  affection: number;
+  line: number;
+  elapsed: number;
+  /** How many log entries the run has. */
+  lines: number;
+  /** Picture of the last scene that had one. */
+  cover: string;
+}
+
+export interface ReplayRun extends ReplaySummary {
+  history: HistoryEntry[];
+  scenes: SceneMark[];
+  ending_text: string;
+  /** The rolling 前情提要 at the time the run ended. */
+  summary: string;
+}
+
+export interface GalleryItem {
+  name: string;
+  url: string;
+  size: number;
+  mtime: number;
+  /** Which gallery tab the picture belongs to. */
+  kind?: "sprite" | "cg" | "bg";
+}
+
+export type GalleryTab = "sprite" | "cg" | "bg" | "replays";
+
 export interface SaveState {
   story_id: string;
   node_id: string;
   line: number;
   affection: number;
   history: HistoryEntry[];
+  /** Identifies the playthrough, so a finished run is archived exactly once. */
+  run_id?: string;
+  /** Where the picture changed, aligned with the (trimmed) ``history``. */
+  scenes?: SceneMark[];
   scene: {
     bg?: string;
     bgUrl?: string;
@@ -337,7 +392,7 @@ export interface Bootstrap {
     model: string;
     jobs: AutodrawJob[];
   };
-  gallery: { name: string; url: string; size: number; mtime: number }[];
+  gallery: GalleryItem[];
   llm: {
     available: boolean;
     model?: string;

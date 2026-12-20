@@ -182,8 +182,8 @@ def main():
         ),
         handler=make_model_command(model_manager, i18n),
         aliases=["models", "provider"],
-        usage=_i18n_t("main_1f1c8f3b7e", "[模型名]"),
-        examples=["/model", "/model deepseek-flash"],
+        usage=_i18n_t("main_1f1c8f3b7e", "[list | get_current | 模型名]"),
+        examples=["/model list", "/model get_current", "/model deepseek-flash"],
         note=_i18n_t(
             "main_7d2a4e6c90",
             "为当前会话选择模型；默认跟随配置档案 / 全局配置，不影响其他会话。",

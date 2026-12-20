@@ -8,6 +8,7 @@ import type {
   HistoryEntry,
   SaveState,
   SaveSummary,
+  SceneMark,
   Story,
   StoryMeta,
   StoryNode,
@@ -21,6 +22,15 @@ export interface Toast {
   text: string;
   tone: "info" | "warn" | "good";
 }
+
+/**
+ * The in-memory log is bounded, but generously: a finished run is archived
+ * whole (绘卷回廊 · 场景回顾), and the model only ever reads its tail.
+ * The oldest entries go, never the line just spoken.
+ */
+const HISTORY_CAP = 2000;
+/** How much of the log a save file carries (a run resumed after a restart keeps this much). */
+const SAVED_HISTORY = 200;
 
 const GRADIENTS = [
   "linear-gradient(160deg,#1b2140 0%, #34224a 45%, #6b3550 100%)",
@@ -80,6 +90,8 @@ export function createGame(boot: Bootstrap) {
     freeReply: "",
     freeEmotion: "normal",
     toasts: [] as Toast[],
+    /** This run reached its ending and was archived into 场景回顾. */
+    archived: false,
     drawAvailable: boot.autodraw.available,
     drawModel: boot.autodraw.model || "",
     titleBg: "",
@@ -122,8 +134,30 @@ export function createGame(boot: Bootstrap) {
   let pendingBeat: (() => void) | null = null;
   /** Options of the node before the player picked, restored when a branch fails. */
   let previousChoices: StoryOption[] = [];
+  /** Where the picture changed during this run — the spine of an archived replay. */
+  let sceneLog: SceneMark[] = [];
+  /** Identifies this playthrough in the archive; one run is archived once. */
+  let runId = newRunId();
+  let runArchived = false;
+  let lastEnding: StoryNode | null = null;
+  let archiveTimer: number | null = null;
 
   const nodes = () => story.value?.nodes ?? {};
+
+  function newRunId(): string {
+    return `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  /** Forget the previous playthrough: a fresh log, fresh scene marks, fresh id. */
+  function beginRun() {
+    sceneLog = [];
+    runId = newRunId();
+    runArchived = false;
+    lastEnding = null;
+    state.archived = false;
+    if (archiveTimer) window.clearTimeout(archiveTimer);
+    archiveTimer = null;
+  }
 
   function notify(text: string, tone: Toast["tone"] = "info") {
     const id = (toastId.value += 1);
@@ -240,6 +274,7 @@ export function createGame(boot: Bootstrap) {
     state.sprites = {};
     state.spriteUrl = "";
     clearPlayerLine();
+    beginRun();
     state.voice = boot.character.voice || "";
     audio.stopVoice();
     void api.settings({ story: id }).catch(() => undefined);
@@ -291,6 +326,7 @@ export function createGame(boot: Bootstrap) {
         if (token !== cgToken) return "";
         if (url) {
           state.cgUrl = url;
+          touchScene();
           return url;
         }
         // Drawing failed: the background stays and she steps back on stage,
@@ -330,6 +366,7 @@ export function createGame(boot: Bootstrap) {
       if (token !== bgToken) return "";
       if (url) {
         state.bgUrl = url;
+        touchScene();
         return url;
       }
       state.bgKey = previousKey;
@@ -490,6 +527,68 @@ export function createGame(boot: Bootstrap) {
   }
 
   // ------------------------------------------------------------------- flow
+  /**
+   * Remember where the picture changed, so a finished run can be reread scene
+   * by scene. ``at`` is the first log entry shown in this frame; a frame that
+   * did not change only has its pictures refreshed. The mark mirrors the
+   * stage as it is right now — a picture still being drawn is filled in by
+   * ``touchScene`` when it arrives.
+   */
+  function noteScene(recorded = false) {
+    const at = Math.max(0, state.history.length - (recorded ? 1 : 0));
+    const last = sceneLog[sceneLog.length - 1];
+    const same =
+      last &&
+      last.bg === state.bgKey &&
+      last.cgPrompt === state.cgPrompt &&
+      Boolean(last.cg) === state.stageCg;
+    if (same && last) {
+      last.bgUrl = state.bgUrl;
+      last.cgUrl = state.stageCg ? state.cgUrl : "";
+      return;
+    }
+    sceneLog.push({
+      at,
+      bg: state.bgKey,
+      bgPrompt: state.bgPrompt,
+      bgUrl: state.bgUrl,
+      cg: state.stageCg,
+      cgPrompt: state.cgPrompt,
+      cgUrl: state.stageCg ? state.cgUrl : "",
+    });
+  }
+
+  /** A picture arrived for the frame on screen: keep the current mark honest. */
+  function touchScene() {
+    const last = sceneLog[sceneLog.length - 1];
+    if (!last) return;
+    last.bgUrl = state.bgUrl;
+    last.cgUrl = state.stageCg ? state.cgUrl : "";
+    // The ending was archived while this picture was still being drawn.
+    if (runArchived && lastEnding) scheduleArchive();
+  }
+
+  /** Keep the log within ``HISTORY_CAP`` by dropping its oldest entries. */
+  function trimHistory() {
+    const extra = state.history.length - HISTORY_CAP;
+    if (extra <= 0) return;
+    state.history.splice(0, extra);
+    sceneLog = shiftScenes(sceneLog, extra);
+  }
+
+  /** Scene marks index into the log; keep them aligned after a trim. */
+  function shiftScenes(marks: SceneMark[], offset: number): SceneMark[] {
+    const moved = marks.map((mark) => ({ ...mark, at: Math.max(0, mark.at - offset) }));
+    // Marks that now start at the same entry: the later frame is the one shown.
+    return moved.filter((mark, index) => index === moved.length - 1 || moved[index + 1].at > mark.at);
+  }
+
+  /** The scene marks as they align with the trimmed log a save carries. */
+  function savedScenes(): SceneMark[] {
+    const offset = Math.max(0, state.history.length - SAVED_HISTORY);
+    return shiftScenes(sceneLog, offset);
+  }
+
   function applyNode(node: StoryNode, options: { record?: boolean; restore?: boolean } = {}) {
     state.node = node;
     state.nodeId = node.id;
@@ -498,7 +597,8 @@ export function createGame(boot: Bootstrap) {
     state.freeTurns = 0;
     // Ideas belong to the node that produced them.
     state.suggestions = [];
-    if (options.record !== false && node.text) {
+    const recorded = options.record !== false && Boolean(node.text);
+    if (recorded) {
       state.history.push({
         role: "assistant",
         text: node.text,
@@ -506,6 +606,7 @@ export function createGame(boot: Bootstrap) {
         speaker: node.speaker || boot.character.display_name,
         at: Date.now(),
       });
+      trimHistory();
     }
     if (node.sfx) audio.playCue(node.sfx);
     if (node.music) applyMusic(node.music);
@@ -545,6 +646,14 @@ export function createGame(boot: Bootstrap) {
     }
     stopVoice();
     if (node.type === "line") void speakCurrent();
+    noteScene(recorded);
+    // A finished run is archived before anything can reset the log. Loading a
+    // save that sits on an ending must not archive it a second time.
+    if (node.type === "end" && !options.restore && !runArchived) {
+      runArchived = true;
+      lastEnding = node;
+      scheduleArchive();
+    }
     scheduleAutoSave();
   }
 
@@ -559,7 +668,6 @@ export function createGame(boot: Bootstrap) {
       return;
     }
     state.line += 1;
-    state.history.length = Math.min(state.history.length, 200);
     applyNode(node);
   }
 
@@ -584,6 +692,7 @@ export function createGame(boot: Bootstrap) {
     state.sprites = {};
     state.spriteUrl = "";
     clearPlayerLine();
+    beginRun();
     startedAt = Date.now();
     goTo(start);
   }
@@ -931,13 +1040,63 @@ export function createGame(boot: Bootstrap) {
   }
 
   // ------------------------------------------------------------------- save
+  /**
+   * Archive the run that just ended, so "再读一遍" can start clean without
+   * taking the story that was played with it. Sent right away (the text is
+   * complete) and again when a picture that was still drawing arrives —
+   * the server updates the same id instead of adding a second copy.
+   */
+  function scheduleArchive() {
+    if (archiveTimer) window.clearTimeout(archiveTimer);
+    archiveTimer = window.setTimeout(() => {
+      archiveTimer = null;
+      void archiveRun();
+    }, 600);
+  }
+
+  async function archiveRun() {
+    const node = lastEnding;
+    if (!node || !state.history.length) return;
+    try {
+      const res = await api.saveReplay(storyId, {
+        id: runId,
+        story_id: storyId,
+        story_title: story.value?.title || "",
+        character: boot.character.display_name,
+        ended_at: new Date().toISOString(),
+        ending_title: node.ending_title || "",
+        ending_branch: node.ending_branch || "",
+        ending_text: node.text || "",
+        affection: state.affection,
+        line: state.line,
+        elapsed: Math.round((Date.now() - startedAt) / 1000),
+        history: state.history.map((entry) => ({
+          role: entry.role,
+          text: entry.text,
+          speaker: entry.speaker,
+          emotion: entry.emotion,
+          at: entry.at,
+        })),
+        scenes: sceneLog.map((mark) => ({ ...mark })),
+      });
+      if (!res.ok) return;
+      if (state.archived) return;
+      state.archived = true;
+      notify("这段故事已收进「绘卷回廊 · 场景回顾」", "good");
+    } catch {
+      // Archiving is best effort: the ending must never be blocked by it.
+    }
+  }
+
   function snapshot(): SaveState {
     return {
       story_id: storyId,
       node_id: state.nodeId,
       line: state.line,
       affection: state.affection,
-      history: state.history.slice(-80),
+      history: state.history.slice(-SAVED_HISTORY),
+      run_id: runId,
+      scenes: savedScenes(),
       // The frame the player is looking at travels with the save: which
       // background (key + prompt + picture), whether it is a CG, every sprite
       // expression already drawn, and which one is on stage right now. The
@@ -996,6 +1155,16 @@ export function createGame(boot: Bootstrap) {
     state.affection = Number(data.affection) || 0;
     state.line = Number(data.line) || 1;
     state.history = Array.isArray(data.history) ? data.history : [];
+    // The run continues from the save: same id, same scene marks. A save
+    // written before either existed starts a fresh archive identity.
+    const marks = Array.isArray(data.scenes)
+      ? data.scenes.filter((mark: SceneMark) => mark && Number.isFinite(mark.at))
+      : [];
+    sceneLog = marks.map((mark: SceneMark) => ({ ...mark }));
+    runId = String(data.run_id || "") || newRunId();
+    runArchived = false;
+    lastEnding = null;
+    state.archived = false;
     const scene = data.scene || {};
     state.bgKey = scene.bg || "";
     state.bgPrompt = scene.bgPrompt || "";
@@ -1033,7 +1202,13 @@ export function createGame(boot: Bootstrap) {
       if (start && nodes()[start]) goTo(start);
       return false;
     }
+    const hadScenes = sceneLog.length > 0;
     applyNode(node, { record: false, restore: true });
+    // An older save carries no scene marks: the frame just restored belongs to
+    // the tail of its log, not to an entry after it.
+    if (!hadScenes && sceneLog.length === 1) {
+      sceneLog[0].at = Math.max(0, state.history.length - 1);
+    }
     // A node that brings its own prompt already asked for a draw; a choice or
     // ending node does not, so the restored scene needs one explicitly.
     if (!state.bgUrl && state.bgPrompt && !state.bgLoading) {

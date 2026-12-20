@@ -40,20 +40,56 @@ from typing import Any, Dict, List, Optional
 
 from src.logger import get_logger
 
-from .config import STORY_DIR
+from .config import STORY_DIR, USER_STORY_DIR
 
 log = get_logger("galgame")
 
 VALID_TYPES = ("line", "choice", "free", "end")
 _ID_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+#: Ids written by the authoring tools must already be clean (no silent
+#: rewriting: the caller has to know the exact id it created).
+_VALID_ID = re.compile(r"^[a-zA-Z0-9_-]{1,48}$")
+
+
+def _story_dirs() -> List[Path]:
+    """Directories searched for stories, custom (data/) before bundled."""
+    return [USER_STORY_DIR, STORY_DIR]
+
+
+def _iter_story_files():
+    """Yield every story JSON once; a custom file shadows a bundled one."""
+    seen = set()
+    for directory in _story_dirs():
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob("*.json")):
+            if path.stem in seen:
+                continue
+            seen.add(path.stem)
+            yield path
+
+
+def _is_builtin_path(path: Path) -> bool:
+    try:
+        return path.parent.resolve() == STORY_DIR.resolve()
+    except Exception:
+        return False
+
+
+def is_builtin_story(story_id: str) -> bool:
+    """True when ``story_id`` names a story bundled with the plugin."""
+    safe = _ID_RE.sub("", str(story_id or "").strip())
+    if not safe:
+        return False
+    return (STORY_DIR / f"{safe}.json").is_file()
 
 
 def list_stories() -> List[Dict[str, Any]]:
-    """Summaries of every story on disk, newest id list first."""
+    """Summaries of every story on disk, custom stories before bundled ones."""
     out: List[Dict[str, Any]] = []
-    if not STORY_DIR.is_dir():
+    if not USER_STORY_DIR.is_dir() and not STORY_DIR.is_dir():
         return out
-    for path in sorted(STORY_DIR.glob("*.json")):
+    for path in _iter_story_files():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception as exc:
@@ -70,6 +106,8 @@ def list_stories() -> List[Dict[str, Any]]:
             # able to tell before starting, instead of wondering why the
             # button is missing once they are inside.
             "ending": bool((data.get("ending") or {}).get("enabled")),
+            # True for scripts shipped in plugins/galgame/story/.
+            "builtin": _is_builtin_path(path),
         })
     return out
 
@@ -78,8 +116,24 @@ def story_path(story_id: str) -> Optional[Path]:
     safe = _ID_RE.sub("", str(story_id or "").strip())
     if not safe:
         return None
-    path = STORY_DIR / f"{safe}.json"
-    return path if path.is_file() else None
+    for directory in _story_dirs():
+        path = directory / f"{safe}.json"
+        if path.is_file():
+            return path
+    return None
+
+
+def load_raw_story(story_id: str) -> Optional[Dict[str, Any]]:
+    """Read a story file as stored, without normalising it."""
+    path = story_path(story_id)
+    if path is None:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        log.error("读取剧本失败 %s: %s", path, exc)  # i18n: keep
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def load_story(story_id: str) -> Optional[Dict[str, Any]]:
@@ -92,6 +146,59 @@ def load_story(story_id: str) -> Optional[Dict[str, Any]]:
         log.error("读取剧本失败 %s: %s", path, exc)  # i18n: keep
         return None
     return normalise(data, fallback_id=path.stem)
+
+
+def save_story(story_id: str, data: Dict[str, Any], *,
+               allow_builtin: bool = False) -> Dict[str, Any]:
+    """Atomically write a story to the custom story directory.
+
+    Bundled stories under ``plugins/galgame/story/`` are read-only: writing
+    with their id is refused unless ``allow_builtin`` is set, so an assistant
+    authoring a story can never break a shipped script. Returns
+    ``{"ok": True, "path": ...}`` or ``{"ok": False, "error": ...}``.
+    """
+    raw_id = str(story_id or "").strip()
+    if not _VALID_ID.match(raw_id):
+        return {"ok": False,  # i18n: keep
+                "error": "剧本 id 只能包含字母、数字、下划线、连字符（1~48 个字符）"}
+    if not allow_builtin and is_builtin_story(raw_id):
+        return {"ok": False,  # i18n: keep
+                "error": f"内置剧本 {raw_id} 不可覆盖，请换一个新的 id"}
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "剧本内容必须是 JSON 对象"}  # i18n: keep
+    doc = dict(data)
+    doc["id"] = raw_id
+    doc.pop("warnings", None)
+    try:
+        USER_STORY_DIR.mkdir(parents=True, exist_ok=True)
+        path = USER_STORY_DIR / f"{raw_id}.json"
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n",
+                       encoding="utf-8")
+        tmp.replace(path)
+    except Exception as exc:
+        log.error("保存剧本失败 %s: %s", raw_id, exc)  # i18n: keep
+        return {"ok": False, "error": f"保存剧本失败：{exc}"}  # i18n: keep
+    return {"ok": True,  # i18n: keep
+            "path": f"data/plugin_data/galgame/stories/{raw_id}.json"}
+
+
+def delete_story(story_id: str) -> Dict[str, Any]:
+    """Delete a custom story. Bundled stories cannot be deleted."""
+    raw_id = str(story_id or "").strip()
+    if not _VALID_ID.match(raw_id):
+        return {"ok": False, "error": "剧本 id 格式不正确"}  # i18n: keep
+    if is_builtin_story(raw_id):
+        return {"ok": False,  # i18n: keep
+                "error": f"内置剧本 {raw_id} 不可删除"}
+    path = USER_STORY_DIR / f"{raw_id}.json"
+    if not path.is_file():
+        return {"ok": False, "error": f"自定义剧本 {raw_id} 不存在"}  # i18n: keep
+    try:
+        path.unlink()
+    except Exception as exc:
+        return {"ok": False, "error": f"删除剧本失败：{exc}"}  # i18n: keep
+    return {"ok": True}
 
 
 def normalise(data: Dict[str, Any], fallback_id: str = "default") -> Dict[str, Any]:

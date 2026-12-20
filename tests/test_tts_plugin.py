@@ -517,8 +517,14 @@ class ConfigTest(unittest.TestCase):
 
         from plugins.tts.config import _CONFIG_PATH
 
+        if not _CONFIG_PATH.exists():
+            self.skipTest(
+                "plugins/config/tts/config.yaml is a local (git-ignored) file")
         shipped = yaml.safe_load(_CONFIG_PATH.read_text(encoding="utf-8"))
         stepfun = shipped["providers"]["stepfun"]
+        if str(stepfun.get("api_key") or "").strip():
+            self.skipTest(
+                "local config carries a real credential, not the pristine template")
         self.assertEqual(sorted(stepfun),
                          sorted(DEFAULT_CONFIG["providers"]["stepfun"]))
         self.assertEqual(stepfun, DEFAULT_CONFIG["providers"]["stepfun"])

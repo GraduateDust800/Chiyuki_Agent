@@ -163,7 +163,7 @@ class ModelPresetTests(unittest.TestCase):
 
     def test_command_lists_and_switches(self):
         handler = make_model_command(self.manager)
-        listing = handler([])
+        listing = handler(["list"])
         self.assertIn("follow_config", listing)
         self.assertIn("main", listing)
         self.assertIn("vision", listing)
@@ -171,6 +171,23 @@ class ModelPresetTests(unittest.TestCase):
         result = handler(["deepseek-flash"])
         self.assertIn("deepseek-flash", result)
         self.assertEqual(self.manager.active_id, "main")
+
+    def test_command_bare_help_get_current_and_aliases(self):
+        handler = make_model_command(self.manager)
+        # Bare ``/model`` shows the multilingual subcommand overview.
+        help_text = handler([])
+        self.assertIn("list", help_text)
+        self.assertIn("get_current", help_text)
+
+        # ``get_current`` and its aliases report the effective model.
+        self.assertEqual(handler(["get_current"]), handler(["now"]))
+        self.assertIn("deepseek-flash", handler(["cur"]))
+
+        # ``ls`` behaves like ``list``.
+        self.assertIn("vision", handler(["ls"]))
+
+        # An unknown token still resolves to a model switch.
+        self.assertIn("Qwen/Qwen3.8-27B", handler(["vision"]))
 
     def test_command_switch_is_per_session(self):
         from types import SimpleNamespace

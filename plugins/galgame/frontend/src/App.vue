@@ -76,7 +76,8 @@
 
   <GalleryPanel
     v-if="panel === 'gallery' && boot"
-    :items="boot.gallery"
+    :story-id="boot.story.id"
+    :initial="boot.gallery"
     @close="panel = ''"
   />
 

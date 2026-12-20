@@ -172,11 +172,11 @@ fields:
       num_inference_steps:
         type: integer
         default: 28
-        description: 采样步数
+        description: 采样步数；Seedream / 火山 Ark 会自动忽略，留空则不发送。
       guidance_scale:
         type: integer
         default: 7
-        description: 不同接口支持不一（seedream 等不接受），留空就不发这个参数。
+        description: 提示词权重；Seedream / 火山 Ark 会自动忽略，其他模型留空则不发送。
       negative_prompt:
         type: string
         default: lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, jpeg artifacts, signature, watermark, username, blurry
@@ -426,6 +426,21 @@ fields:
     type: boolean
     default: true
     description: 关闭后模型不会主动提游戏、也拿不到地址；/galgame 命令照旧可用。
+  story_tools:
+    type: boolean
+    default: true
+    description: 剧本创作工具（让 AI 自己写 / 改 / 校验 / 试玩 Galgame 剧本），与 tools 开关相互独立。
+  replay:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 走到结局（含手动收束）时，把整段剧情归档到绘卷回廊的「场景回顾」。
+      max_keep:
+        type: integer
+        default: 30
+        description: 每个剧本最多保留几段场景回顾，超出时删除最旧的。
 config_ui:
   title: 视觉小说
   subtitle: 独立端口的 Galgame 前端 · 剧本 / 绘图 / 语音 / 即兴续写
@@ -472,6 +487,23 @@ config_ui:
           label: 把 open_galgame 工具交给模型
           width: third
           help: 关闭后模型不会主动提游戏、也拿不到地址；/galgame 命令照旧可用。
+        - key: story_tools
+          type: switch
+          label: 剧本创作工具
+          width: third
+          help: 允许 AI 通过 galgame_story_guide 等工具自己编写、修改、校验和试玩剧本（写到 data/plugin_data/galgame/stories/，不会覆盖内置剧本）。
+        - key: replay.enabled
+          type: switch
+          label: 收束后存入场景回顾
+          width: third
+          help: 走到结局或手动收束时，把整段对话与场景归档到绘卷回廊的「场景回顾」；之后「再读一遍」不会丢掉这段剧情。
+        - key: replay.max_keep
+          type: number
+          label: 每个剧本保留的回顾
+          width: third
+          min: 1
+          max: 500
+          visible_if: replay.enabled
     - id: story
       title: 剧本与角色
       icon: 📖
@@ -845,7 +877,7 @@ config_ui:
           max: 30
           step: 0.1
           nullable: true
-          help: 不同接口支持不一（seedream 等不接受），留空就不发这个参数。
+          help: Seedream / 火山 Ark 不支持，会自动忽略；其他模型留空则不发送。
         - key: autodraw.prefetch_backgrounds
           type: number
           label: 预生成背景数

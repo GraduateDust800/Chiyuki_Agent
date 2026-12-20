@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -24,7 +25,7 @@ from typing import Any, Dict, List, Optional
 
 from src.logger import get_logger
 
-from .config import GENERATED_DIR, SAVES_DIR, DATA_DIR, DYNAMIC_DIR
+from .config import GENERATED_DIR, REPLAYS_DIR, SAVES_DIR, DATA_DIR, DYNAMIC_DIR
 
 log = get_logger("galgame")
 
@@ -494,7 +495,18 @@ def _trim_generated(max_images: int) -> None:
             pass
 
 
+def _image_kind(name: str) -> str:
+    """``cg_ab12…`` / ``sprite_…`` / ``bg_…`` — the prefix ``prompt_key`` writes."""
+    stem = str(name or "").lower()
+    if stem.startswith("sprite_"):
+        return "sprite"
+    if stem.startswith("cg_"):
+        return "cg"
+    return "bg"
+
+
 def generated_index() -> List[Dict[str, Any]]:
+    """Every cached illustration, newest first, with its ``kind`` for the gallery tabs."""
     out: List[Dict[str, Any]] = []
     if not GENERATED_DIR.exists():
         return out
@@ -503,14 +515,191 @@ def generated_index() -> List[Dict[str, Any]]:
             continue
         if path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
             continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
         out.append({
             "name": path.name,
+            "kind": _image_kind(path.name),
             "url": generated_url(path.name),
-            "size": path.stat().st_size,
-            "mtime": path.stat().st_mtime,
+            "size": stat.st_size,
+            "mtime": stat.st_mtime,
         })
     out.sort(key=lambda item: item["mtime"], reverse=True)
     return out
+
+
+# ------------------------------------------------------------ finished runs
+#
+# A playthrough that reached an ending is archived as one document under
+# ``replays/<story_id>/<id>.json``: the whole dialogue log, the ending and
+# every scene change with its picture (pinned like a save's, so the image
+# trimmer cannot take it away). Saves only carry the tail of the log and the
+# next run overwrites them — this is the copy that survives "再读一遍".
+_REPLAY_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
+
+
+def replays_dir(story_id: str = "") -> Path:
+    scope = _story_scope(story_id)
+    return REPLAYS_DIR / scope if scope else REPLAYS_DIR
+
+
+def _replay_path(story_id: str, replay_id: str) -> Optional[Path]:
+    if not _REPLAY_ID_RE.match(str(replay_id or "")):
+        return None
+    scope = _story_scope(story_id)
+    if not scope:
+        return None
+    return replays_dir(scope) / f"{replay_id}.json"
+
+
+def _live_replay(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Drop picture URLs whose files are gone; the text is all that must stay."""
+    scenes = data.get("scenes")
+    if isinstance(scenes, list):
+        for scene in scenes:
+            if not isinstance(scene, dict):
+                continue
+            for key in ("bgUrl", "cgUrl"):
+                url = str(scene.get(key) or "")
+                scene[key] = url if url and asset_exists(url) else ""
+    return data
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def replay_summary(data: Dict[str, Any]) -> Dict[str, Any]:
+    history = data.get("history")
+    lines = len(history) if isinstance(history, list) else 0
+    cover = ""
+    for scene in reversed(data.get("scenes") or []):
+        if not isinstance(scene, dict):
+            continue
+        cover = str(scene.get("cgUrl") or scene.get("bgUrl") or "")
+        if cover:
+            break
+    try:
+        created = float(data.get("created_at") or 0)
+    except (TypeError, ValueError):
+        created = 0.0
+    return {
+        "id": str(data.get("id") or ""),
+        "story_id": str(data.get("story_id") or ""),
+        "story_title": str(data.get("story_title") or ""),
+        "character": str(data.get("character") or ""),
+        "ended_at": str(data.get("ended_at") or ""),
+        "ending_title": str(data.get("ending_title") or ""),
+        "ending_branch": str(data.get("ending_branch") or ""),
+        "preview": str(data.get("ending_text") or "").strip()[:80] or _preview(data),
+        "affection": _int(data.get("affection")),
+        "line": _int(data.get("line")),
+        "elapsed": _int(data.get("elapsed")),
+        "lines": lines,
+        "cover": cover,
+        "created_at": created or None,
+    }
+
+
+def save_replay(story_id: str, run: Dict[str, Any],
+                max_keep: int = 30) -> Dict[str, Any]:
+    """Archive one finished run; returns its summary (``{}`` when refused).
+
+    ``run["id"]`` is honoured when valid, so re-sending the same run (a late
+    illustration arriving after the ending) updates it instead of doubling.
+    """
+    record = dict(run or {})
+    scope = _story_scope(story_id or record.get("story_id"))
+    history = record.get("history")
+    history = [entry for entry in history if isinstance(entry, dict)] \
+        if isinstance(history, list) else []
+    if not scope or not history:
+        return {}
+    record["history"] = history
+    scenes = record.get("scenes")
+    record["scenes"] = [scene for scene in scenes if isinstance(scene, dict)] \
+        if isinstance(scenes, list) else []
+    # The run owns its pictures: pin them out of the trimmer's way.
+    for scene in record["scenes"]:
+        for key in ("bgUrl", "cgUrl"):
+            if scene.get(key):
+                scene[key] = pin_generated(str(scene[key]))
+    replay_id = str(record.get("id") or "")
+    if not _REPLAY_ID_RE.match(replay_id):
+        replay_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+    record["id"] = replay_id
+    record["story_id"] = scope
+    record.setdefault("ended_at", time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    # When the archive was written (epoch): orders runs that ended in the
+    # same second, and whose ids need not sort.
+    record["created_at"] = time.time()
+    for key, limit in (("story_title", 120), ("character", 60), ("ending_title", 120),
+                       ("ending_branch", 60), ("ending_text", 4000), ("summary", 4000)):
+        record[key] = str(record.get(key) or "")[:limit]
+    record["version"] = 1
+    path = replays_dir(scope) / f"{replay_id}.json"
+    try:
+        with _LOCK:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(path)
+            _trim_replays(path.parent, max_keep)
+    except Exception as exc:
+        log.warning("写入场景回顾失败 %s: %s", replay_id, exc)  # i18n: keep
+        return {}
+    return replay_summary(record)
+
+
+def _trim_replays(root: Path, max_keep: int) -> None:
+    """Keep the newest ``max_keep`` runs (by file time); ids need not sort."""
+    try:
+        keep = max(1, int(max_keep or 0))
+        paths = sorted(root.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in paths[keep:]:
+            path.unlink()
+    except Exception:
+        pass
+
+
+def list_replays(story_id: str = "") -> List[Dict[str, Any]]:
+    """Archived runs of one story, newest first."""
+    root = replays_dir(story_id)
+    if not root.is_dir():
+        return []
+    out: List[Dict[str, Any]] = []
+    for path in root.glob("*.json"):
+        data = _read_save_file(path)
+        if isinstance(data, dict):
+            out.append(replay_summary(data))
+    out.sort(key=lambda item: (str(item.get("ended_at") or ""), item.get("created_at") or 0),
+             reverse=True)
+    return out
+
+
+def load_replay(story_id: str, replay_id: str) -> Optional[Dict[str, Any]]:
+    path = _replay_path(story_id, replay_id)
+    if path is None or not path.is_file():
+        return None
+    data = _read_save_file(path)
+    return _live_replay(data) if isinstance(data, dict) else None
+
+
+def delete_replay(story_id: str, replay_id: str) -> bool:
+    path = _replay_path(story_id, replay_id)
+    if path is None or not path.is_file():
+        return False
+    try:
+        with _LOCK:
+            path.unlink()
+        return True
+    except Exception:
+        return False
 
 
 # ------------------------------------------------------- improvised branches

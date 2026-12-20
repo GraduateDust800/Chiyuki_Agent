@@ -158,6 +158,8 @@ uv run python -m unittest discover -s tests -v
 
 > `params` 里可以写厂商私有字段（如 DeepSeek 的 `"thinking": {"type": "disabled"}`、Qwen 的 `"enable_thinking": false`）。这些字段不在 openai SDK 的签名里，程序会自动放进请求体的 `extra_body` 原样转发。
 >
+> `system_prompt`（以及人格页面、配置档案里的人格提示词）支持占位符，发送前自动替换成实际内容：`{CHARACTER_ID}`、`{BOT_NAME}`、`{USER}`、`{MODEL}`、`{MODE}`、`{WORKSPACE}`、`{DISTRO}`、`{DE}`、`{DATE}`、`{TIME}`、`{DATETIME}`、`{WEEKDAY}`、`{TIMEZONE}` 等（也可写成 `{{NAME}}`）；未知的占位符原样保留。
+>
 > 想让模型「按需深度思考」时启用 `thinking_gate` 插件（需同时打开插件配置的 `enabled` 与 `config.json` 的 `deep_thinking.enabled`）：它用另一个小模型判定当前问题要不要推理，平台拒绝某种写法时会自动换下一组候选参数。
 
 ### 运行
@@ -180,7 +182,7 @@ uv run python main.py --web --no-web-auth               # 关闭登录（仅建�
 | --- | --- |
 | `/help`（`/h`） | 按插件分组列出可用命令；`/help <命令>` 查看单条用法 |
 | `/mode` | 切换执行模式（Build / Plan / 插件自定义） |
-| `/model` | 列出并可切换主回复模型（热更新，无需重启） |
+| `/model` | 子命令：`list`（别名 `ls`/`all`）列出模型、`get_current`（别名 `current`/`now`）查看当前模型、`<模型名>` 切换（热更新，无需重启） |
 | `/persona` | 列出并可切换人格库中的人格 |
 | `/session` | 当前聊天的多份历史：`list` / `switch` / `new` / `delete` |
 | `/history` | 查看当前会话的对话记录（分页） |

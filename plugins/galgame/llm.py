@@ -330,12 +330,18 @@ def apply_scene_rules(beat: Dict[str, Any], current_bg: str = "",
 def build_messages(config: Dict[str, Any], node: Dict[str, Any],
                    history: List[Dict[str, Any]], user_text: str,
                    character: Optional[Dict[str, Any]] = None,
-                   language: str = "") -> List[Dict[str, str]]:
+                   language: str = "",
+                   memory_summary: str = "") -> List[Dict[str, str]]:
     story_cfg = config.get("story") or {}
     limit = max(2, int(story_cfg.get("replay_messages") or 24))
+    system = build_system_prompt(config, node, character, language=language)
+    # Long-term continuity: the replay window only covers the recent lines;
+    # the rolling summary carries everything older than that.
+    if str(memory_summary or "").strip():
+        system += ("\n\n【前情提要】这是更早剧情的摘要，请保持剧情与它连贯：\n"  # i18n: keep
+                   + str(memory_summary).strip())
     messages: List[Dict[str, str]] = [
-        {"role": "system",
-         "content": build_system_prompt(config, node, character, language=language)}
+        {"role": "system", "content": system}
     ]
     for entry in (history or [])[-limit:]:
         role = "assistant" if str(entry.get("role")) == "assistant" else "user"
@@ -418,7 +424,8 @@ def build_branch_messages(config: Dict[str, Any], character: Dict[str, Any],
                           bg_prompt: str = "",
                           ending_request: bool = False,
                           since_cg: int = 0,
-                          language: str = "") -> List[Dict[str, str]]:
+                          language: str = "",
+                          memory_summary: str = "") -> List[Dict[str, str]]:
     name = str(character.get("name") or "千雪")  # i18n: keep
     display = str(character.get("display_name") or name)
     user = str(character.get("address_user") or "主人")  # i18n: keep
@@ -571,7 +578,9 @@ sfx 可留空，或从 bell/heartbeat/page/chime/rain 中选一个。"""
 
     user_msg = (
         f"【作品】{title}\n"  # i18n: keep
-        f"【当前好感度】{affection}\n"
+        + (f"【前情提要】{str(memory_summary).strip()}\n"  # i18n: keep
+           if str(memory_summary or "").strip() else "")
+        + f"【当前好感度】{affection}\n"
         f"【当前背景】{background or '（还没有背景，请给一句）'}\n"
         f"【距离上一张 CG】{int(since_cg)} 幕\n"
         f"【上一句台词】{scene or '（无）'}\n"
@@ -595,7 +604,8 @@ def build_suggest_messages(config: Dict[str, Any], character: Dict[str, Any],
                            story_meta: Optional[Dict[str, Any]] = None,
                            avoid: Optional[List[str]] = None,
                            bg_prompt: str = "",
-                           language: str = "") -> List[Dict[str, str]]:
+                           language: str = "",
+                           memory_summary: str = "") -> List[Dict[str, str]]:
     name = str(character.get("name") or "千雪")  # i18n: keep
     display = str(character.get("display_name") or name)
     user = str(character.get("address_user") or "主人")  # i18n: keep
@@ -651,7 +661,9 @@ tone 用两个字的词概括风格，例如 温柔 / 调皮 / 大胆 / 认真�
 
     user_msg = (
         f"【作品】{title}\n"  # i18n: keep
-        f"【当前好感度】{affection}\n"
+        + (f"【前情提要】{str(memory_summary).strip()}\n"  # i18n: keep
+           if str(memory_summary or "").strip() else "")
+        + f"【当前好感度】{affection}\n"
         f"【当前背景】{background or '沿用上一幕'}\n"
         f"【上一句台词】{scene or '（无）'}\n"
         f"【最近对话】\n{recent}\n\n"
@@ -1377,7 +1389,8 @@ def build_refine_messages(config: Dict[str, Any], character: Dict[str, Any],
                           affection: int = 0, tone: str = "",
                           bg_prompt: str = "",
                           story_meta: Optional[Dict[str, Any]] = None,
-                              language: str = "") -> List[Dict[str, str]]:
+                          language: str = "",
+                          memory_summary: str = "") -> List[Dict[str, str]]:
     """Ask the model to turn a one-line option into the player's real move."""
     name = str(character.get("name") or "千雪")  # i18n: keep
     display = str(character.get("display_name") or name)
@@ -1421,7 +1434,9 @@ def build_refine_messages(config: Dict[str, Any], character: Dict[str, Any],
 
     user_msg = (
         f"【作品】{title or '（未命名）'}\n"  # i18n: keep
-        f"【当前好感度】{affection}\n"
+        + (f"【前情提要】{str(memory_summary).strip()}\n"  # i18n: keep
+           if str(memory_summary or "").strip() else "")
+        + f"【当前好感度】{affection}\n"
         f"【当前背景】{background or '沿用上一幕'}\n"
         f"【上一句台词】{scene or '（无）'}\n"
         f"【最近对话】\n{recent}\n\n"
@@ -1731,16 +1746,42 @@ class GalgameLLM:
                 result[index] = text
         return result
 
+    def summarize(self, old_summary: str, lines: List[str],
+                  display: str = "") -> str:
+        """Fold freshly-aged dialogue into the rolling story summary.
+
+        One cheap call every ``branch.memory.update_every`` lines; returns
+        "" on any failure so the game simply continues without memory.
+        """
+        client = self._ensure_client()
+        if client is None:
+            return ""
+        from . import memory as memory_mod
+        prompt = memory_mod.summarize_prompt(old_summary, lines, display)
+        raw = self._stream(client, [
+            {"role": "system",
+             "content": "你负责把视觉小说的剧情压缩成一份简短连贯的「前情提要」。"},  # i18n: keep
+            {"role": "user", "content": prompt},
+        ])
+        text = str(raw or "").strip()
+        # Some models wrap the answer even when told not to.
+        if text.startswith("「") and text.endswith("」"):
+            text = text[1:-1].strip()
+        return text[:600]
+
     def reply(self, node: Dict[str, Any], history: List[Dict[str, Any]],
               user_text: str,
-              character: Optional[Dict[str, Any]] = None, language: str = "") -> Dict[str, str]:
+              character: Optional[Dict[str, Any]] = None, language: str = "",
+              memory_summary: str = "") -> Dict[str, str]:
         fallback = str((self._config.get("story") or {}).get("offline_reply")
                        or "（轻轻歪头）……刚才好像走神了一下，能再说一遍吗？")  # i18n: keep
         client = self._ensure_client()
         if client is None:
             return {"text": fallback, "emotion": "think", "offline": True}
 
-        messages = build_messages(self._config, node, history, user_text, character, language=language)
+        messages = build_messages(self._config, node, history, user_text,
+                                  character, language=language,
+                                  memory_summary=memory_summary)
         try:
             raw = self._stream(client, messages)
         except Exception as exc:
@@ -1758,7 +1799,8 @@ class GalgameLLM:
                story_meta: Optional[Dict[str, Any]] = None,
                base_bg: str = "", base_bg_prompt: str = "",
                ending_request: bool = False,
-               base_cg: bool = False, since_cg: int = 0, language: str = "") -> Dict[str, Any]:
+               base_cg: bool = False, since_cg: int = 0, language: str = "",
+               memory_summary: str = "") -> Dict[str, Any]:
         """Improvise the next beat for a player-authored action.
 
         Returns ``{nodes, start, dynamic, offline?}`` — exactly the shape the
@@ -1789,7 +1831,9 @@ class GalgameLLM:
                                          action, affection, story_meta,
                                          bg_prompt=current_prompt,
                                          ending_request=ending_request,
-                                         since_cg=int(since_cg or 0), language=language)
+                                         since_cg=int(since_cg or 0),
+                                         language=language,
+                                         memory_summary=memory_summary)
         try:
             raw = self._stream(client, messages)
         except Exception as exc:
@@ -1904,7 +1948,8 @@ class GalgameLLM:
                history: Optional[List[Dict[str, Any]]] = None,
                affection: int = 0, character: Optional[Dict[str, Any]] = None,
                tone: str = "", story_meta: Optional[Dict[str, Any]] = None,
-               bg_prompt: str = "", language: str = "") -> Dict[str, Any]:
+               bg_prompt: str = "", language: str = "",
+               memory_summary: str = "") -> Dict[str, Any]:
         """Expand a short chosen option into what the player actually does.
 
         The result is what the player's own line shows *and* what feeds the
@@ -1924,7 +1969,7 @@ class GalgameLLM:
         messages = build_refine_messages(
             self._config, character or {}, node or {}, history or [],
             raw_text, affection, tone, str(bg_prompt or ""), story_meta,
-            language=language,
+            language=language, memory_summary=memory_summary,
         )
         try:
             raw = self._stream(client, messages)
@@ -1941,7 +1986,8 @@ class GalgameLLM:
                 character: Optional[Dict[str, Any]] = None,
                 story_meta: Optional[Dict[str, Any]] = None,
                 avoid: Optional[List[str]] = None,
-                bg_prompt: str = "", language: str = "") -> Dict[str, Any]:
+                bg_prompt: str = "", language: str = "",
+                memory_summary: str = "") -> Dict[str, Any]:
         """Propose a few things the *player* could do next.
 
         Returns ``{options, offline, error?}`` and never leaves the UI with an
@@ -1955,7 +2001,8 @@ class GalgameLLM:
                     "offline": True, "error": self._error or "model unavailable"}
         messages = build_suggest_messages(self._config, character or {}, node,
                                           history, affection, story_meta, avoid,
-                                          bg_prompt=bg_prompt)
+                                          bg_prompt=bg_prompt,
+                                          memory_summary=memory_summary)
         try:
             raw = self._stream(client, messages)
         except Exception as exc:

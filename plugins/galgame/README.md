@@ -51,7 +51,8 @@ python -m plugins.galgame.audio --fetch
 
 四篇各自有起点、选项、自由对话和结局，角色设定与立绘描述都写在剧本自己的
 `character` 块里，互不串味。想加新篇，直接把 JSON 丢进 `plugins/galgame/story/`
-即可，标题页会自动列出来。
+即可，标题页会自动列出来；也可以让 AI 自己写（见下方「AI 自己写剧本」），它写的
+剧本保存在 `data/plugin_data/galgame/stories/<id>.json`，同样会出现在标题页里。
 
 `chiyuki_sunny` 是一条纯日常线：从晴天上午的早饭开始，晒被子、逛商店街、看夕阳，
 不制造冲突也不赶进度。它同时开启了 **AI 结局生成**（见下），所以走到哪儿都可能
@@ -70,7 +71,7 @@ python -m plugins.galgame.audio --fetch
 | 玩家发言 | 选完选项（或自己写一句）后，对话框先显示「你」说的话，点一下才轮到对方回应 |
 | 选项 | 编号卡片 + 好感度增减提示，支持 `1`~`9` 键；底部可自己写一句 |
 | 自由对话 | `free` 节点交还主模型，带情绪标签，回车发送；可让 AI 出主意 |
-| 面板 | 对话记录、九格存档 + 自动存档、设置（含语音克隆）、绘卷回廊 |
+| 面板 | 对话记录、九格存档 + 自动存档、设置（含语音克隆）、绘卷回廊（立绘 / CG / 背景 / 场景回顾） |
 
 快捷键：`空格/回车` 推进，`L` 记录，`S` 存档，`A` 自动，`M` 静音，`Esc` 关闭面板。
 
@@ -120,6 +121,29 @@ python -m plugins.galgame.audio --fetch
   描述重画一张，而不是给你一块黑屏。
 - **旧存档照样能读**：没被钉过的 URL 只要能打开就照原样显示，读一次之后
   下一次自动存档就会把它钉住。
+
+## 走到结局，整段剧情收进「场景回顾」
+
+存档只带最近 200 句，而且会被下一轮覆盖——「再读一遍」之后，刚玩完的那段
+故事就没处找了。所以**一个剧本走到结局（剧本自带的结局，或点「结局」手动
+收束）时，前端会把这一整轮归档**：
+
+- 存到 `data/plugin_data/galgame/replays/<story_id>/<id>.json`，按剧本分目录；
+  内容是完整对话记录（内存里最多保留最近 2000 句）、结局标题与台词、
+  好感度 / 幕数 / 用时、每一次转场（场景键、画面描述、当时的背景与 CG）。
+- 用到的背景 / CG 和存档一样被「钉住」到 `generated/pinned/`，不会被
+  `autodraw.max_images` 淘汰掉。
+- 结局那一幕的图如果还在画，画好后会自动补进同一条回顾（同一个 id，覆盖
+  而不是多存一份）。读档读到一个停在结局上的存档不会重复归档。
+- 关掉浏览器再从存档继续的剧情，归档里带的是存档保留的那部分。
+
+标题页「绘卷回廊」分成四页：**立绘 / CG / 背景**（按文件名前缀
+`sprite_` / `cg_` / `bg_` 自动归类）和**场景回顾**。点开一段回顾，可以按
+当时的场景逐幕重读：画面切换处插入那一幕的背景或 CG，顶部是这一轮的
+「前情提要」；不想要的回顾可以删除。结局画面上的「场景回顾」按钮直接进这一页。
+
+每个剧本默认保留最近 30 段（`replay.max_keep`），`replay.enabled: false`
+可以关掉归档。
 
 ---
 
@@ -509,7 +533,8 @@ llm:
   请求被拒时会自动降级参数重试，而不是丢掉这张图。火山 Ark 的 Seedream 系列
   实际用的是 `size` 而不是 `image_size`（后者会被静默忽略、让模型按提示词自己
   猜比例，CG 很容易变成竖图）；客户端会自动把尺寸参数改发成 `size`。
-- 生成图保存在 `data/plugin_data/galgame/generated/`，标题页「绘卷回廊」里可回看。
+- 生成图保存在 `data/plugin_data/galgame/generated/`，标题页「绘卷回廊」里按
+  立绘 / CG / 背景分页回看。
 
 ---
 
@@ -556,14 +581,43 @@ branch:
   cg_max_hold: 3                         # 一张 CG 最多停留几幕（0 = 只显示一幕）
   refine: { enabled: true }              # 把点的选项扩写成真正的动作/台词
   suggest: { enabled: true, count: 3 }   # 「让 AI 想几个」
+replay:    { enabled: true, max_keep: 30 }   # 结局归档到「场景回顾」，每个剧本保留几段
 ```
 
 `audio` 里的两个音量只是游戏内滑杆的**初始值**（写在
 `data/plugin_data/galgame/settings.json` 里），玩家拖过之后以那边为准；
 `audio.use_blue_archive: false` 会忽略已下载的音效包，只用合成提示音。
 `tools: false` 只是不把 `open_galgame` 工具交给模型，`/galgame` 命令不受影响。
+`story_tools: true/false` 单独控制「剧本创作工具」是否交给模型（默认开启，
+和 `tools` 互不影响）。
 
 命令行参数：`--galgame-port`、`--galgame-host`、`--no-galgame`。
+
+---
+
+## AI 自己写剧本
+
+给模型的是一套完整的创作工具：可以写一整篇新剧本、分批追加节点、改元数据与
+结局分支、校验断链、删除、并把它设为当前剧本。AI 写的剧本放在
+`data/plugin_data/galgame/stories/<id>.json`（在 `data/` 下，更新插件不会动它们），
+内置的四篇剧本对工具只读，不会被覆盖或删除。
+
+| 工具 | 作用 |
+| --- | --- |
+| `galgame_story_guide` | 取剧本格式说明与示例；`section` 可选 `quickstart / nodes / character / ending / art / audio / template` |
+| `galgame_list_stories` | 列出内置与自定义剧本、节点数、是否开启结局、当前选中 |
+| `galgame_read_story` | `detail=summary` 读元数据与节点概要；`detail=full` 读完整原始 JSON |
+| `galgame_write_story` | 用完整剧本对象创建/覆盖自定义剧本（自动校验，返回 warnings 与可达性分析） |
+| `galgame_update_story` | 改标题、副标题、start、affection_max、character、ending（按字段合并） |
+| `galgame_add_nodes` | 按 `{节点id: 节点对象}` 新增/覆盖节点，值传 `null` 删除节点；适合分批写长剧本 |
+| `galgame_validate_story` | 返回 warnings、不可达节点、死路节点、节点类型统计 |
+| `galgame_delete_story` | 删除自定义剧本（同时清掉它的即兴续写缓存；存档目录保留） |
+| `galgame_play_story` | 把剧本设为当前剧本并返回游戏地址，玩家刷新页面即可在标题页看到 |
+
+典型流程：`galgame_story_guide` → `galgame_write_story`（或分段 `galgame_add_nodes`）
+→ `galgame_validate_story` → 修 warnings → `galgame_play_story`。
+节点字段、绘图提示词（`bg_prompt` 纯背景、`cg_prompt` 完整插画）、结局分支
+（`ending.branches` 按好感度区间选）等细节都写在 `galgame_story_guide` 里。
 
 ---
 
@@ -598,8 +652,9 @@ npm run build
 plugins/galgame/
 ├── __init__.py     插件入口、运行时、命令与工具
 ├── server.py       FastAPI + 静态资源 + JSON API
-├── story.py        剧本加载 / 归一化 / 校验
-├── story/          四篇剧本 JSON（default / chiyuki_sunny / miyu / weiyou）
+├── story.py        剧本加载 / 归一化 / 校验 / 自定义剧本读写
+├── authoring.py    剧本创作工具：指南、写入、节点合并、校验、试玩
+├── story/          四篇内置剧本 JSON（default / chiyuki_sunny / miyu / weiyou）
 ├── autodraw.py     后台绘图队列（image_gen）
 ├── llm.py          free 节点 + AI 续写的提示词与解析
 ├── tts.py          StepFun 语音合成 / 官方音色 / 复刻 / 试听 / 缓存

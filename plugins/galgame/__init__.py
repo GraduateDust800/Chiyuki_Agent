@@ -28,14 +28,17 @@ from typing import Any, Dict, List, Optional
 from src.commands import Command
 from src.plugin import Plugin, PluginContext
 from src.tools import ToolDef
+
+from . import memory as memory_mod
 from src.logger import get_logger
 
+from . import authoring as authoring_mod
 from . import store as store_mod
 from . import story as story_mod
 from .audio import fetch_pack
 from .autodraw import EMOTION_PROMPTS, AutoDraw
-from .config import (AUDIO_DIR, DATA_DIR, GENERATED_DIR, SAVES_DIR, STATIC_DIR,
-                     TTS_DIR, load_config, normalise_language)
+from .config import (AUDIO_DIR, DATA_DIR, GENERATED_DIR, REPLAYS_DIR, SAVES_DIR,
+                     STATIC_DIR, TTS_DIR, load_config, normalise_language)
 from .llm import GalgameLLM
 from .server import GalgameServer, ensure_frontend_ready
 from .store import generated_index, list_saves, load_settings
@@ -54,7 +57,8 @@ class GalgameRuntime:
     """Everything the HTTP layer needs, independent of the plugin lifecycle."""
 
     def __init__(self, config: Dict[str, Any], main_model_config: Any = None):
-        for directory in (DATA_DIR, SAVES_DIR, GENERATED_DIR, AUDIO_DIR, TTS_DIR):
+        for directory in (DATA_DIR, SAVES_DIR, GENERATED_DIR, AUDIO_DIR, TTS_DIR,
+                          REPLAYS_DIR):
             try:
                 directory.mkdir(parents=True, exist_ok=True)
             except Exception:
@@ -266,12 +270,29 @@ class GalgameRuntime:
         return view
 
 
+    def _memory_summary(self, story_id: str,
+                        history: Optional[List[Dict[str, Any]]],
+                        character: Optional[Dict[str, Any]]) -> str:
+        """Rolling story-so-far summary (cheap; one call per few beats)."""
+        try:
+            char = character or {}
+            return memory_mod.summary_for(
+                story_id, history or [], self.config,
+                lambda old, lines: self.llm.summarize(
+                    old, lines, str(char.get("display_name") or "")),
+                display=str(char.get("display_name") or ""),
+                user=str(char.get("address_user") or ""))
+        except Exception as exc:
+            log.warning("galgame 前情提要获取失败: %s", exc)  # i18n: keep
+            return ""
+
     def talk(self, node: Dict[str, Any], history: List[Dict[str, Any]],
              text: str, story_id: str = "", language: str = "") -> Dict[str, Any]:
         if not str(text or "").strip():
             return {"text": "（歪头）……主人什么都没说呢。", "emotion": "question"}  # i18n: keep
         character = self.public_character(story_id)
-        result = self.llm.reply(node, history, text, character, language=language)
+        result = self.llm.reply(node, history, text, character, language=language,
+                                memory_summary=self._memory_summary(story_id, history, character))
         result.setdefault("emotion", "normal")
         return result
 
@@ -299,7 +320,8 @@ class GalgameRuntime:
                                  base_bg=base_bg, base_bg_prompt=base_bg_prompt,
                                  ending_request=ending_request,
                                  base_cg=bool(base_cg),
-                                 since_cg=int(since_cg or 0), language=language)
+                                 since_cg=int(since_cg or 0), language=language,
+                                 memory_summary=self._memory_summary(target, history, character))
         nodes = result.get("nodes") or {}
         if nodes:
             cap = int((self.config.get("branch") or {}).get("max_nodes") or 600)
@@ -334,7 +356,8 @@ class GalgameRuntime:
                 "subtitle": story.get("subtitle")}
         return self.llm.refine(raw, node, history or [], int(affection or 0),
                                character, str(tone or ""), meta,
-                               bg_prompt=str(bg_prompt or ""), language=language)
+                               bg_prompt=str(bg_prompt or ""), language=language,
+                               memory_summary=self._memory_summary(target, history, character))
 
     def clear_branch(self, story_id: str) -> bool:
         target = str(story_id or self.story_id())
@@ -360,7 +383,8 @@ class GalgameRuntime:
                 "subtitle": story.get("subtitle")}
         return self.llm.suggest(node, history or [], int(affection or 0),
                                 character, meta, avoid or [],
-                                bg_prompt=str(bg_prompt or ""), language=language)
+                                bg_prompt=str(bg_prompt or ""), language=language,
+                                memory_summary=self._memory_summary(target, history, character))
 
     # -------------------------------------------------------------------- TTS
     def tts_status(self) -> Dict[str, Any]:
@@ -461,7 +485,8 @@ class GalgamePlugin(Plugin):
             log.info(_i18n_t("galgame_94d58457f7", "galgame 前端资源就绪，音效 %d 种"), len(prepared["audio"]))
 
         self._register_commands(kwargs.get("tool_registry"),
-                                expose_tools=bool(config.get("tools", True)))
+                                expose_tools=bool(config.get("tools", True)),
+                                expose_story_tools=bool(config.get("story_tools", True)))
 
         if kwargs.get("args") and getattr(kwargs["args"], "no_galgame", False):
             log.info(_i18n_t("galgame_836fbba569", "galgame 前端被 --no-galgame 关闭"))
@@ -505,7 +530,8 @@ class GalgamePlugin(Plugin):
         return self._runtime
 
     # --------------------------------------------------------------- commands
-    def _register_commands(self, tool_registry, expose_tools: bool = True) -> None:
+    def _register_commands(self, tool_registry, expose_tools: bool = True,
+                           expose_story_tools: bool = True) -> None:
         ctx = self._ctx
         if ctx is None:
             return
@@ -546,6 +572,195 @@ class GalgamePlugin(Plugin):
                 }},
                 handler=self._tool_open,
             ), owner=self)
+
+        if tool_registry is not None and expose_story_tools:
+            self._register_story_tools(tool_registry)
+
+    def _register_story_tools(self, tool_registry) -> None:
+        """Authoring tools: the model writes, patches, validates and plays
+        its own stories. Kept independent of the ``tools`` switch so turning
+        off the ``open_galgame`` advertisement does not disable authoring."""
+        def register(name, description, properties=None, required=None,
+                     handler=None):
+            tool_registry.register(ToolDef(
+                name=name,
+                description=description,
+                parameters={"type": "object",
+                            "properties": properties or {},
+                            "required": required or []},
+                handler=handler,
+            ), owner=self)
+
+        register(
+            "galgame_story_guide",
+            _i18n_t("galgame_tool_guide_desc",
+                    "获取 Galgame 剧本格式说明与示例（节点类型、字段、结局分支、绘图提示词、音效）。"
+                    "写剧本、改剧本前先调用它，避免字段写错。"),
+            {"section": {
+                "type": "string",
+                "enum": ["all", "quickstart", "nodes", "character", "ending",
+                         "art", "audio", "template"],
+                "description": _i18n_t("galgame_tool_guide_section",
+                                       "要查看的章节；all=全部，quickstart=快速上手，nodes=节点字段，"
+                                       "character=角色，ending=结局分支，art=绘图提示词，audio=音效，template=完整示例"),
+            }},
+            handler=self._tool_story_guide,
+        )
+        register(
+            "galgame_list_stories",
+            _i18n_t("galgame_tool_list_desc",
+                    "列出所有 Galgame 剧本（内置与自定义），包含 id、标题、节点数、是否开启结局、是否当前选中。"),
+            handler=self._tool_list_stories,
+        )
+        register(
+            "galgame_read_story",
+            _i18n_t("galgame_tool_read_desc",
+                    "读取一个 Galgame 剧本。detail=summary 返回元数据、节点概要与校验分析；"
+                    "detail=full 返回完整原始 JSON（修改前先读）。"),
+            {"story_id": {"type": "string",
+                          "description": _i18n_t("galgame_tool_story_id", "剧本 id")},
+             "detail": {"type": "string", "enum": ["summary", "full"],
+                        "description": _i18n_t("galgame_tool_read_detail",
+                                               "summary（默认，概览）或 full（完整 JSON）")}},
+            ["story_id"], self._tool_read_story,
+        )
+        register(
+            "galgame_write_story",
+            _i18n_t("galgame_tool_write_desc",
+                    "创建或覆盖一个自定义 Galgame 剧本：传入完整剧本对象（id、title、subtitle、character、"
+                    "ending、nodes 等，格式见 galgame_story_guide）。保存到 "
+                    "data/plugin_data/galgame/stories/<id>.json，不会覆盖内置剧本；返回 warnings 与可达性分析。"),
+            {"story": {"type": "object",
+                       "description": _i18n_t("galgame_tool_write_story",
+                                              "完整剧本对象（JSON 对象；字段与示例见 galgame_story_guide）")},
+             "story_id": {"type": "string",
+                          "description": _i18n_t("galgame_tool_write_id",
+                                                 "可选，覆盖 story.id 指定的剧本 id")},
+             "overwrite": {"type": "boolean",
+                           "description": _i18n_t("galgame_tool_write_overwrite",
+                                                  "同名自定义剧本已存在时是否覆盖，默认 true")}},
+            ["story"], self._tool_write_story,
+        )
+        register(
+            "galgame_update_story",
+            _i18n_t("galgame_tool_update_desc",
+                    "修改自定义剧本的元数据（标题、副标题、start、affection_max、character、ending）。"
+                    "只传要改的字段；character / ending 按字段合并。内置剧本只读。"),
+            {"story_id": {"type": "string",
+                          "description": _i18n_t("galgame_tool_story_id", "剧本 id")},
+             "title": {"type": "string",
+                       "description": _i18n_t("galgame_tool_update_title", "新标题")},
+             "subtitle": {"type": "string",
+                          "description": _i18n_t("galgame_tool_update_subtitle", "新副标题")},
+             "start": {"type": "string",
+                       "description": _i18n_t("galgame_tool_update_start", "新的起始节点 id")},
+             "affection_max": {"type": "integer",
+                               "description": _i18n_t("galgame_tool_update_affection", "好感度上限")},
+             "character": {"type": "object",
+                           "description": _i18n_t("galgame_tool_update_character",
+                                                  "合并进 character 的字段：name / display_name / address_user / tagline / voice / persona / sprite_prompt")},
+             "ending": {"type": "object",
+                        "description": _i18n_t("galgame_tool_update_ending",
+                                               "合并进 ending 的字段：enabled / after_lines / hint / fallback / branches")}},
+            ["story_id"], self._tool_update_story,
+        )
+        register(
+            "galgame_add_nodes",
+            _i18n_t("galgame_tool_add_nodes_desc",
+                    "向自定义剧本新增或覆盖节点。nodes 是 {节点id: 节点对象} 映射；某个节点值传 null 表示删除它。"
+                    "适合分批写长剧本或局部改剧情；合并后自动校验并返回 warnings。"),
+            {"story_id": {"type": "string",
+                          "description": _i18n_t("galgame_tool_story_id", "剧本 id")},
+             "nodes": {"type": "object",
+                       "description": _i18n_t("galgame_tool_add_nodes_arg",
+                                              "节点映射 {节点id: 节点对象}，单个节点结构见 galgame_story_guide 的 nodes 章节；值为 null 删除该节点")}},
+            ["story_id", "nodes"], self._tool_add_nodes,
+        )
+        register(
+            "galgame_validate_story",
+            _i18n_t("galgame_tool_validate_desc",
+                    "校验一个 Galgame 剧本：返回 warnings（断链、缺选项、结局分支问题）、"
+                    "不可达节点、死路节点与节点类型统计。"),
+            {"story_id": {"type": "string",
+                          "description": _i18n_t("galgame_tool_story_id", "剧本 id")}},
+            ["story_id"], self._tool_validate_story,
+        )
+        register(
+            "galgame_delete_story",
+            _i18n_t("galgame_tool_delete_desc",
+                    "删除一个自定义剧本及其即兴续写缓存。内置剧本不可删除。"),
+            {"story_id": {"type": "string",
+                          "description": _i18n_t("galgame_tool_story_id", "剧本 id")}},
+            ["story_id"], self._tool_delete_story,
+        )
+        register(
+            "galgame_play_story",
+            _i18n_t("galgame_tool_play_desc",
+                    "把指定剧本设为当前剧本并返回游戏地址；玩家打开或刷新游戏页面即可在标题页看到它。"),
+            {"story_id": {"type": "string",
+                          "description": _i18n_t("galgame_tool_story_id", "剧本 id")}},
+            ["story_id"], self._tool_play_story,
+        )
+
+    # ----------------------------------------------------------- tool handlers
+    def _story_tool_runtime(self):
+        runtime = self._runtime
+        if runtime is None:
+            return None, authoring_mod.dump(authoring_mod.missing_runtime())
+        return runtime, ""
+
+    def _tool_story_guide(self, section: str = "all") -> str:
+        return authoring_mod.dump(authoring_mod.guide(section))
+
+    def _tool_list_stories(self) -> str:
+        runtime, error = self._story_tool_runtime()
+        if runtime is None:
+            return error
+        return authoring_mod.dump(authoring_mod.list_stories(runtime))
+
+    def _tool_read_story(self, story_id: str = "", detail: str = "summary") -> str:
+        runtime, error = self._story_tool_runtime()
+        if runtime is None:
+            return error
+        return authoring_mod.dump(authoring_mod.read_story(runtime, story_id, detail))
+
+    def _tool_write_story(self, story: Any = None, story_id: str = "",
+                          overwrite: bool = True) -> str:
+        runtime, error = self._story_tool_runtime()
+        if runtime is None:
+            return error
+        return authoring_mod.dump(authoring_mod.write_story(
+            runtime, story, story_id=story_id, overwrite=bool(overwrite)))
+
+    def _tool_update_story(self, story_id: str = "", **patch: Any) -> str:
+        runtime, error = self._story_tool_runtime()
+        if runtime is None:
+            return error
+        return authoring_mod.dump(authoring_mod.update_story(runtime, story_id, patch))
+
+    def _tool_add_nodes(self, story_id: str = "", nodes: Any = None) -> str:
+        runtime, error = self._story_tool_runtime()
+        if runtime is None:
+            return error
+        return authoring_mod.dump(authoring_mod.add_nodes(runtime, story_id, nodes))
+
+    def _tool_validate_story(self, story_id: str = "") -> str:
+        runtime, error = self._story_tool_runtime()
+        if runtime is None:
+            return error
+        return authoring_mod.dump(authoring_mod.validate_story(runtime, story_id))
+
+    def _tool_delete_story(self, story_id: str = "") -> str:
+        runtime, error = self._story_tool_runtime()
+        if runtime is None:
+            return error
+        return authoring_mod.dump(authoring_mod.delete_story(runtime, story_id))
+
+    def _tool_play_story(self, story_id: str = "") -> str:
+        runtime, error = self._story_tool_runtime()
+        if runtime is None:
+            return error
+        return authoring_mod.dump(authoring_mod.play_story(runtime, story_id))
 
     def _command_galgame(self, args: List[str]) -> str:
         sub = (args[0].lower() if args else "").strip()

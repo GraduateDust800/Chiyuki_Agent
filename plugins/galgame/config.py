@@ -24,7 +24,13 @@ SAVES_DIR = DATA_DIR / "saves"
 GENERATED_DIR = DATA_DIR / "generated"
 AUDIO_DIR = DATA_DIR / "audio"
 DYNAMIC_DIR = DATA_DIR / "dynamic"
+# Finished playthroughs ("场景回顾"), one JSON document per run per story.
+REPLAYS_DIR = DATA_DIR / "replays"
 TTS_DIR = DATA_DIR / "tts"
+# Stories written by the assistant through the ``galgame_*`` authoring tools.
+# Kept under data/ (git-ignored) so updates never touch them and they can
+# never overwrite a story bundled under plugins/galgame/story/.
+USER_STORY_DIR = DATA_DIR / "stories"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STORY_DIR = Path(__file__).resolve().parent / "story"
 # Model presets managed by the WebUI ("模型切换"): data/models/models.json.
@@ -94,6 +100,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
         "timeout": 0,
         # null = keep the model's own retry count.
         "max_retries": None,
+    },
+    # ---- Finished runs ("场景回顾") ---------------------------------------
+    "replay": {
+        # Archive the whole playthrough when the story reaches an ending, so
+        # "再读一遍" can start clean without taking the story just played.
+        "enabled": True,
+        # How many archived runs to keep per story (oldest are removed first).
+        "max_keep": 30,
     },
     # ---- Auto illustration ------------------------------------------------
     "autodraw": {
@@ -209,6 +223,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
         "max_nodes": 600,
         # Recent dialogue lines replayed into the branching prompt.
         "context_messages": 16,
+        # Rolling "story so far" summary: keeps long storylines coherent
+        # without paying for a bigger replay window. One cheap LLM call is
+        # spent only every ``update_every`` new lines beyond the window.
+        "memory": {
+            "enabled": True,
+            "update_every": 8,
+            "max_chars": 300,
+        },
         # How many options the model should invent.
         "options": 3,
         # Fallback beat when the model is unavailable.
@@ -258,6 +280,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
     # ``false`` keeps /galgame but stops exposing the ``open_galgame`` tool to
     # the model (some players dislike the agent advertising the game).
     "tools": True,
+    # Authoring tools (galgame_story_guide / galgame_write_story / …) let the
+    # assistant write its own stories. Independent from ``tools`` so turning
+    # off the gateway does not disable authoring.
+    "story_tools": True,
 }
 
 

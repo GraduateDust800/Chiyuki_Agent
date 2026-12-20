@@ -88,7 +88,9 @@ def _model_section(role: str, title: str, description: str,
     if persona:
         fields.insert(4, _f("character_id", _i18n_t("corecfg_character_id", "角色 ID"), "text"))
         fields.append(_f("system_prompt", _i18n_t("corecfg_system_prompt", "系统提示词"), "textarea",
-                         rows=10, width="full"))
+                         rows=10, width="full",
+                         description=_i18n_t("corecfg_system_prompt_help",
+                                             "支持占位符，发送给模型前会自动替换成实际内容：{CHARACTER_ID} 角色 ID、{BOT_NAME} 机器人名、{USER} 系统用户名、{MODEL} 模型、{MODE} 模式、{WORKSPACE} 工作区、{DISTRO} 发行版、{DE} 桌面环境、{DATE} 日期、{TIME} 时间、{DATETIME} 日期时间、{WEEKDAY} 星期、{TIMEZONE} 时区等（也可写成 {{NAME}}）。未知的占位符原样保留。")))
     return {
         "id": f"{role}_model",
         "prefix": f"{role}_model",

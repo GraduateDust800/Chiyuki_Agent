@@ -3,6 +3,9 @@ import type {
   BranchBeat,
   Character,
   DrawState,
+  GalleryItem,
+  ReplayRun,
+  ReplaySummary,
   SaveSummary,
   Story,
   StoryMeta,
@@ -149,6 +152,33 @@ export const api = {
   drawStatus: () => json<{ ok: boolean; available: boolean; enabled: boolean; jobs: any[] }>(
     "/api/autodraw/status"
   ),
+
+  // --------------------------------------------------------------- gallery
+  /** Every cached illustration, with the tab (sprite / cg / bg) it belongs to. */
+  gallery: () => json<{ ok: boolean; items: GalleryItem[] }>("/api/gallery"),
+
+  replays: (storyId = "") =>
+    json<{ ok: boolean; story_id: string; replays: ReplaySummary[] }>(
+      `/api/replays${storyId ? `?story_id=${encodeURIComponent(storyId)}` : ""}`
+    ),
+
+  replay: (storyId: string, id: string) =>
+    json<{ ok: boolean; replay: ReplayRun }>(
+      `/api/replay/${encodeURIComponent(storyId)}/${encodeURIComponent(id)}`
+    ),
+
+  /** Archive the run that just ended; re-sending the same ``id`` updates it. */
+  saveReplay: (storyId: string, run: unknown) =>
+    json<{ ok: boolean; disabled?: boolean; error?: string }>(
+      "/api/replay",
+      { method: "POST", body: JSON.stringify({ story_id: storyId, run }) }
+    ),
+
+  deleteReplay: (storyId: string, id: string) =>
+    json<{ ok: boolean; replays: ReplaySummary[] }>("/api/replay/delete", {
+      method: "POST",
+      body: JSON.stringify({ story_id: storyId, id }),
+    }),
 
   // --------------------------------------------------------------- voice
   ttsSpeak: (payload: {

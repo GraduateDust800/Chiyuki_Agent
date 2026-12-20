@@ -19,6 +19,9 @@ Routes
 ``POST /api/free``             one free-talk turn (LLM)
 ``POST /api/refine``           expand a chosen option into the player's move
 ``POST /api/suggest``          a few player-side ideas for the current scene
+``POST /api/replay``           archive the run that just ended ("场景回顾")
+``GET  /api/replays``          archived runs of one story (summaries)
+``GET  /api/replay/{s}/{id}``  one archived run (log + scenes)
 ``POST /api/autodraw``         request a background/sprite (non-blocking)
 ``GET  /api/autodraw/job/{k}`` poll one generation job
 """
@@ -39,13 +42,14 @@ try:  # FastAPI is optional until the server actually starts
 except Exception:  # pragma: no cover - fastapi missing
     FastAPIRequest = Any  # type: ignore[assignment,misc]
 
+from . import memory as memory_mod
 from . import story as story_mod
 from .audio import audio_manifest, ensure_audio
 from .autodraw import EMOTION_PROMPTS
 from .config import AUDIO_DIR, GENERATED_DIR, STATIC_DIR, TTS_DIR, normalise_language
-from .store import (delete_save, generated_index, list_saves, live_scene,
-                    load_save, load_settings, pin_scene_assets, save_settings,
-                    write_save)
+from .store import (delete_replay, delete_save, generated_index, list_replays,
+                    list_saves, live_scene, load_replay, load_save, load_settings,
+                    pin_scene_assets, save_replay, save_settings, write_save)
 from . import store
 
 log = get_logger("galgame")
@@ -367,6 +371,49 @@ def build_app(runtime) -> Any:
     @app.get("/api/gallery")
     async def get_gallery():
         return {"ok": True, "items": generated_index()}
+
+    # ------------------------------------------------- finished runs (回顾)
+    @app.post("/api/replay")
+    async def post_replay(request: FastAPIRequest):
+        """Archive the run that just reached its ending ("场景回顾")."""
+        payload = await request.json()
+        run = payload.get("run") if isinstance(payload, dict) else None
+        if not isinstance(run, dict):
+            return JSONResponse({"ok": False, "error": "run must be an object"},  # i18n: keep
+                                status_code=400)
+        target = _story_id({"story_id": payload.get("story_id") or run.get("story_id")})
+        cfg = runtime.config.get("replay") or {}
+        if not bool(cfg.get("enabled", True)):
+            return {"ok": False, "disabled": True, "replays": list_replays(target)}
+        run.setdefault("story_title", runtime.story(target).get("title"))
+        run.setdefault("character", runtime.public_character(target).get("display_name"))
+        if not str(run.get("summary") or "").strip():
+            # The rolling 前情提要 doubles as the run's caption.
+            run["summary"] = memory_mod.summary_of(target)
+        summary = save_replay(target, run, max_keep=_as_int(cfg.get("max_keep")) or 30)
+        if not summary:
+            return JSONResponse({"ok": False, "error": "empty run"}, status_code=400)  # i18n: keep
+        return {"ok": True, "replay": summary, "replays": list_replays(target)}
+
+    @app.get("/api/replays")
+    async def get_replays(story_id: str = ""):
+        target = str(story_id or "").strip() or runtime.story_id()
+        return {"ok": True, "story_id": target, "replays": list_replays(target)}
+
+    @app.get("/api/replay/{story_id}/{replay_id}")
+    async def get_replay(story_id: str, replay_id: str):
+        data = load_replay(story_id, replay_id)
+        if data is None:
+            return JSONResponse({"ok": False, "error": "replay not found"},  # i18n: keep
+                                status_code=404)
+        return {"ok": True, "replay": data}
+
+    @app.post("/api/replay/delete")
+    async def post_replay_delete(request: FastAPIRequest):
+        payload = await request.json()
+        target = _story_id(payload)
+        ok = delete_replay(target, str(payload.get("id") or ""))
+        return {"ok": ok, "story_id": target, "replays": list_replays(target)}
 
     @app.get("/", response_class=HTMLResponse)
     async def index():

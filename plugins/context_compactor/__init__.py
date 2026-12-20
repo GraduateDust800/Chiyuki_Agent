@@ -11,7 +11,16 @@
   ``history``，其它前端无需改动即可生效。
 * **工具调用安全**：切分点会向前对齐到非 ``tool`` 消息，避免留下孤立的
   工具结果（API 会因此报 400）。
-* **滚动摘要**：上一次生成的摘要会作为普通消息参与下一次压缩，信息不丢。
+* **增量 checkpoint（参考 opencode）**：上一次的摘要会在下一轮转录里标成
+  ``<previous_checkpoint>``，摘要模型在它基础上做增量更新——「新的赢」、
+  调和「工作状态 / 下一步」、精确保留路径与报错原文——而不是把旧摘要
+  当普通消息重新摘一遍，避免「摘要的摘要」越滚越糊。
+* **分级降级裁剪（参考 opencode）**：转录超预算时按档位降级——收紧工具
+  输出 → 旧工具结果压成一行桩 → 只留用户消息——工具输出统一用「保头保尾」
+  的中段裁剪，因为报错和路径常在尾部。
+* **按模型窗口触发（可选）**：配置 ``context_window_tokens`` 后改按
+  「估算 token ≥ 窗口 × trigger_ratio（默认 85%）」触发，替代拍脑袋的
+  固定字符阈值；未配置时仍走 ``max_history_chars``。
 * **摘要不是续写**：送给摘要模型的转录会先剪掉 QQ ``<qq_context>`` 里发给
   主模型的回复指令（「请自然地回复最后这条消息」等），并包进
   ``<conversation_history>`` 数据定界符；提示词要求第三人称客观总结，
@@ -1109,10 +1118,14 @@ class ContextCompactorPlugin(Plugin):
         max_msgs = int(cfg.get("max_history_messages", 0) or 0)
         if max_msgs and len(history) >= max_msgs:
             return True
+        window = int(cfg.get("context_window_tokens", 0) or 0)
+        if window > 0:
+            # 按模型窗口触发（参考 opencode 的窗口预留策略）：估算 token 达到
+            # 窗口 × trigger_ratio 即压缩，默认给新回复与摘要本身留 15% 余量。
+            ratio = min(0.95, max(0.5, float(cfg.get("trigger_ratio", 0.85) or 0.85)))
+            return self._estimate_tokens(history) >= int(window * ratio)
         max_chars = int(cfg.get("max_history_chars", 24000) or 0)
-        if max_chars and self._estimate_chars(history) >= max_chars:
-            return True
-        return False
+        return bool(max_chars) and self._estimate_chars(history) >= max_chars
 
     def _estimate_chars(self, history: list) -> int:
         total = 0
@@ -1120,6 +1133,22 @@ class ContextCompactorPlugin(Plugin):
             if isinstance(msg, dict):
                 total += len(self._message_text(msg))
         return total
+
+    def _estimate_tokens(self, history: list) -> int:
+        """粗略 token 估算：CJK ≈ 1 token/字，ASCII ≈ 3.5 字符/token。
+
+        没有分词器可用时的混合启发式，宁大勿小（提前压缩比爆窗口安全）。
+        """
+        cjk = 0
+        ascii_chars = 0
+        for msg in history:
+            if isinstance(msg, dict):
+                for ch in self._message_text(msg):
+                    if ch.isascii():
+                        ascii_chars += 1
+                    else:
+                        cjk += 1
+        return int(cjk + ascii_chars / 3.5)
 
     # ------------------------------------------------------------- compaction
 
@@ -1203,22 +1232,24 @@ class ContextCompactorPlugin(Plugin):
         return f"<conversation_history>\n{transcript}\n</conversation_history>\n\n{tail}"
 
     def _summarize(self, messages: List[dict]) -> str:
-        transcript = self._render_transcript(messages)
+        max_input = max(1000, int(self._config.get("max_input_chars", 48000) or 48000))
+        # 分级降级：完整 → 收紧工具输出 → 工具结果压桩 → 只留用户消息。
+        transcript, level = self._render_fit(messages, max_input)
         if not transcript.strip():
             return ""
-
-        max_input = max(1000, int(self._config.get("max_input_chars", 48000) or 48000))
-        if len(transcript) <= max_input:
+        if level is not None:
             return self._call_summarizer(self._wrap_history(transcript))
 
-        # 输入过长：先分块摘要，再合并，避免超出总结模型的上下文。
+        # 连最激进档都超限：分块摘要后再合并，块内同样先降级。
         chunks = self._chunk_messages(messages)
         partials: List[str] = []
         for chunk in chunks:
-            part = self._call_summarizer(
-                self._wrap_history(self._render_transcript(chunk)))
-            if part:
-                partials.append(part)
+            part, _ = self._render_fit(chunk, max_input)
+            if not part.strip():
+                continue
+            part_summary = self._call_summarizer(self._wrap_history(part))
+            if part_summary:
+                partials.append(part_summary)
         if not partials:
             return ""
         if len(partials) == 1:
@@ -1267,16 +1298,105 @@ class ContextCompactorPlugin(Plugin):
 
     # --------------------------------------------------------------- rendering
 
-    def _render_transcript(self, messages: List[dict]) -> str:
-        max_chars = max(200, int(self._config.get("max_message_chars", 2000) or 2000))
+    def _render_transcript(self, messages: List[dict], level: int = 0) -> str:
+        """把消息渲染成摘要模型的转录；``level`` 是降级档位。
+
+        参考 opencode 的分级裁剪：转录超预算时不一刀截断，而是逐级降级——
+
+        * ``0`` 完整渲染（长文本做保头保尾的中段裁剪）；
+        * ``1`` 工具结果收紧到 ``tool_output_chars_tight``；
+        * ``2`` 旧工具结果压成一行桩，只完整保留最近 ``keep_stub_tools`` 条；
+        * ``3`` 只保留用户消息和旧 checkpoint（最后的兜底）。
+
+        统一用「留头留尾」的中段裁剪而不是从头部硬截：工具输出的报错、
+        文件路径往往在尾部，砍头不砍尾会把最有用的信息先丢掉。
+        """
+        zh = self._zh()
+        msg_cap = max(200, int(self._config.get("max_message_chars", 2000) or 2000))
+        tool_cap = max(msg_cap, int(self._config.get("tool_output_chars", 3000) or 3000))
+        tool_cap_tight = max(
+            200, int(self._config.get("tool_output_chars_tight", 800) or 800))
+        keep_stub_tools = max(
+            0, int(self._config.get("keep_stub_tools", 3) or 3))
+
+        total_tools = sum(
+            1 for m in messages
+            if isinstance(m, dict) and str(m.get("role") or "").lower() == "tool")
+        tool_seen = 0
+        omitted_label = _i18n_t("context_compactor_0d08d5c7a2", "结果省略") if zh else "result omitted"
         lines: List[str] = []
         for msg in messages:
+            if not isinstance(msg, dict):
+                continue
             role = str(msg.get("role") or "?").lower()
+            checkpoint = self._is_checkpoint(msg)
+            # 最后兜底：只留用户消息与旧 checkpoint。
+            if level >= 3 and role != "user" and not checkpoint:
+                continue
+            if role == "tool":
+                tool_seen += 1
+                if level >= 3:
+                    continue
+                if level == 2 and (total_tools - tool_seen) >= keep_stub_tools:
+                    text = self._message_text(msg)
+                    lines.append(
+                        f"[tool] <{omitted_label} {len(text)} chars>")
+                    continue
+                cap = tool_cap_tight if level >= 1 else tool_cap
+            else:
+                cap = msg_cap
+
             text = self._message_text(msg)
-            if len(text) > max_chars:
-                text = text[:max_chars] + " …[truncated]"
+            if checkpoint:
+                # 给摘要模型的增量锚点：旧摘要不再是普通 [system] 消息。
+                lines.append(
+                    "[system] <previous_checkpoint>\n" + text
+                    + "\n</previous_checkpoint>")
+                continue
+            if len(text) > cap:
+                text = self._truncate_middle(text, cap)
             lines.append(f"[{role}] {text}")
         return "\n".join(lines)
+
+    def _zh(self) -> bool:
+        return str(self._language or "").lower().startswith("zh")
+
+    @staticmethod
+    def _is_checkpoint(msg: dict) -> bool:
+        """这条消息是不是上一轮压缩留下的摘要（``<conversation_summary>``）。"""
+        content = msg.get("content")
+        if isinstance(content, list):
+            content = " ".join(
+                str(item.get("text") or "") for item in content
+                if isinstance(item, dict))
+        return "<conversation_summary" in str(content or "")
+
+    @staticmethod
+    def _truncate_middle(text: str, cap: int) -> str:
+        """保头保尾的中段裁剪：报错与路径常在工具输出的尾部。"""
+        if cap <= 0 or len(text) <= cap:
+            return text
+        head = max(1, int(cap * 0.4))
+        tail = max(1, cap - head)
+        omitted = len(text) - head - tail
+        marker = _i18n_t("context_compactor_d7e0b29971", " …[中段省略 {0} 字符] ").format(omitted) if omitted > 0 else " … "
+        return text[:head] + marker + text[len(text) - tail:]
+
+    def _render_fit(self, messages: List[dict],
+                    budget: int) -> Tuple[str, Optional[int]]:
+        """逐级降级渲染，返回第一份不超 ``budget`` 的 ``(转录, 档位)``。
+
+        档位为 ``None`` 表示连第 3 档（只留用户消息）都超预算，调用方需要
+        走分块摘要。
+        """
+        fallback = ""
+        for level in (0, 1, 2, 3):
+            transcript = self._render_transcript(messages, level=level)
+            if transcript.strip():
+                fallback = transcript
+                if len(transcript) <= budget:
+                    return transcript, level
+        return fallback, None
 
     @staticmethod
     def _message_text(msg: dict) -> str:

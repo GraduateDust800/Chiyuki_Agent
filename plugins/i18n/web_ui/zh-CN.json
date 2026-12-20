@@ -165,6 +165,7 @@
   "admin_persona_no_prompt": "（未设置系统提示词）",
   "admin_persona_prompt": "系统提示词",
   "admin_persona_prompt_placeholder": "设定角色的身份、性格、说话风格……",
+  "admin_persona_prompt_placeholders": "支持占位符，发送给模型前会自动替换成实际内容：{CHARACTER_ID} 角色 ID、{BOT_NAME} 机器人名、{USER} 系统用户名、{MODEL} 模型、{MODE} 模式、{WORKSPACE} 工作区、{DISTRO} 发行版、{DE} 桌面环境、{DATE} 日期、{TIME} 时间、{DATETIME} 日期时间、{WEEKDAY} 星期、{TIMEZONE} 时区等（也可写成 {{NAME}}）。未知的占位符原样保留。",
   "admin_plugin_search": "搜索插件…",
   "admin_profile_bot_name": "机器人名称（QQ）",
   "admin_profile_bot_name_hint": "只影响本档案会话里 QQ 上下文与 @ 渲染中机器人自己的显示名；留空沿用 qq_adapter 的 bot.nickname。唤醒词仍按 qq_adapter 配置，不受影响。",

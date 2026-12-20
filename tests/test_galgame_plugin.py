@@ -146,6 +146,48 @@ def test_sprite_requests_carry_background_negatives():
     assert "背景" not in background_negative
 
 
+def test_seedream_never_sends_unsupported_sampling_params():
+    config = json.loads(json.dumps(DEFAULT_CONFIG))
+    config["autodraw"].update({
+        "model": "doubao-seedream-5-0-pro-260628",
+        "num_inference_steps": 28,
+        "guidance_scale": 7,
+    })
+
+    class FakeClient:
+        model = config["autodraw"]["model"]
+        base_url = "https://ark.cn-beijing.volces.com/api/v3"
+
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, prompt, model=None, **kwargs):
+            self.calls.append(kwargs)
+            return {"data": [{"url": "http://example.test/1.png"}]}
+
+    draw = AutoDraw(config)
+    client = FakeClient()
+    draw._client = client
+    draw._generate("bg", "黄昏的走廊", config["autodraw"])
+    # The first request must already be valid: no guaranteed 400 + retry.
+    assert len(client.calls) == 1
+    assert "guidance_scale" not in client.calls[0]
+    assert "num_inference_steps" not in client.calls[0]
+    assert client.calls[0]["negative_prompt"]
+    assert client.calls[0]["image_size"] == config["autodraw"]["background_size"]
+
+    # Models that do support the knobs keep the existing behaviour.
+    config["autodraw"]["model"] = "Kwai-Kolors/Kolors"
+    other = AutoDraw(config)
+    client = FakeClient()
+    client.model = config["autodraw"]["model"]
+    client.base_url = "https://api.siliconflow.cn/v1"
+    other._client = client
+    other._generate("bg", "黄昏的走廊", config["autodraw"])
+    assert client.calls[0]["num_inference_steps"] == 28
+    assert client.calls[0]["guidance_scale"] == 7
+
+
 def test_sprite_cutout_keys_the_flat_backdrop():
     from io import BytesIO
 

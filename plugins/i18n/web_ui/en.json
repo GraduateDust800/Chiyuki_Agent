@@ -165,6 +165,7 @@
   "admin_persona_no_prompt": "(no system prompt set)",
   "admin_persona_prompt": "System prompt",
   "admin_persona_prompt_placeholder": "Define the character's identity, personality and speaking style…",
+  "admin_persona_prompt_placeholders": "Placeholders are supported and replaced with real values before the prompt is sent: {CHARACTER_ID} character ID, {BOT_NAME} bot name, {USER} system user, {MODEL} model, {MODE} mode, {WORKSPACE} workspace, {DISTRO} distro, {DE} desktop environment, {DATE} date, {TIME} time, {DATETIME} date and time, {WEEKDAY} weekday, {TIMEZONE} timezone, etc. ({{NAME}} spelling works too). Unknown placeholders are left as-is.",
   "admin_plugin_search": "Search plugins…",
   "admin_profile_bot_name": "Bot name (QQ)",
   "admin_profile_bot_name_hint": "Only changes how the bot itself is shown in QQ context and @ rendering for this profile's sessions; leave empty to inherit qq_adapter's bot.nickname. Wake words are still configured in qq_adapter and are not affected.",

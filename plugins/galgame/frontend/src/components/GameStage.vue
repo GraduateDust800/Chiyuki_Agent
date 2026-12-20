@@ -195,10 +195,13 @@
             {{ state.node.ending_title }}
           </div>
           <p class="ending-text">{{ state.node?.text }}</p>
+          <p class="ending-note">
+            {{ state.archived ? "这段故事已收进「场景回顾」，随时可以回来重读" : "这段故事可以在「场景回顾」里重读" }}
+          </p>
           <div class="ending-actions">
             <button class="btn primary" @click="emit('exit')">回到标题</button>
             <button class="btn ghost" @click="replay">再读一遍</button>
-            <button class="btn ghost" @click="panel = 'gallery'">绘卷回廊</button>
+            <button class="btn ghost" @click="panel = 'gallery'">场景回顾</button>
           </div>
         </div>
       </div>
@@ -206,7 +209,9 @@
 
     <GalleryPanel
       v-if="panel === 'gallery'"
-      :items="boot.gallery"
+      :story-id="boot.story.id"
+      :initial="boot.gallery"
+      initial-tab="replays"
       @close="panel = ''"
     />
   </div>
@@ -954,6 +959,13 @@ onUnmounted(() => {
   line-height: 2;
   color: rgba(247, 241, 232, 0.72);
   white-space: pre-wrap;
+}
+
+.ending-note {
+  margin: -14px 0 22px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: rgba(240, 209, 154, 0.6);
 }
 
 .ending-actions {

@@ -786,11 +786,44 @@ def make_model_command(manager: ModelPresetManager,
         except Exception:
             pass
 
-        query = " ".join(args).strip()
+        tokens = [str(arg).strip() for arg in args if str(arg).strip()]
+        query = " ".join(tokens)
+        subcommand = tokens[0].lower() if tokens else ""
         active_id = (session.model_preset_id if session is not None
                      else manager.active_id)
+        list_aliases = {"list", "ls", "all", "l"}
+        current_aliases = {"get_current", "current", "cur", "now", "active"}
 
-        if not query or query.lower() in ("list", "ls", "all"):
+        if not query:
+            # Bare ``/model`` shows the multilingual subcommand overview.
+            return "\n".join([
+                tr("model_help_title", "🧠 /model 子命令："),
+                "  " + tr("model_help_list",
+                          "list（别名 ls / all）— 列出可用模型"),
+                "  " + tr("model_help_current",
+                          "get_current（别名 current / now）— 查看当前使用的模型"),
+                "  " + tr("model_help_switch",
+                          "<模型名> — 切换当前会话的主模型"),
+                "",
+                tr("model_help_usage",
+                   "示例：/model list、/model get_current、/model <模型名>。"),
+            ])
+
+        if subcommand in current_aliases:
+            preset = None
+            if session is not None:
+                preset = manager.get(getattr(session, "model_preset_id", None))
+            if preset is None:
+                preset = manager.active()
+            if preset is None:
+                return tr("model_current_none", "当前还没有选择模型。")
+            detail = describe(preset, session)
+            if detail:
+                return tr("model_current", "当前使用 {name}（{detail}）。",
+                          name=preset.name, detail=detail)
+            return tr("model_current_plain", "当前使用 {name}。", name=preset.name)
+
+        if subcommand in list_aliases:
             from .command_help import (display_width, md_heading, md_quote,
                                        pad, style_for_platform)
 

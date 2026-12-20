@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 from bilibili_api import Credential, comment, favorite_list, hot, rank, search, session, user, video
+from bilibili_api.utils.network import get_buvid as _api_get_buvid
 
 from src.logger import get_logger
 
@@ -179,7 +180,8 @@ def self_bootstrap() -> Optional[Credential]:
     if str(getattr(cred, "buvid3", "") or "").strip() and str(getattr(cred, "buvid4", "") or "").strip():
         return cred
     try:
-        buvids = run(session.get_buvid())
+        buvid3, buvid4 = run(_api_get_buvid())
+        buvids = {"buvid3": buvid3, "buvid4": buvid4}
     except Exception as exc:  # pragma: no cover - network dependent
         log.warning("failed to fetch buvid: %s", exc)
         return cred
