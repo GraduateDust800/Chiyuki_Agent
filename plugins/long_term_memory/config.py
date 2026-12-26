@@ -183,8 +183,47 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "temperature": 0.5,
         "max_tokens": 4096,
         "system_prompt": _DEFAULT_SUMMARIZER_PROMPT,
+        # inherit: 沿用核心配置的 summary_model（默认，行为与旧版一致）
+        # custom : 使用下方 model 段指定的独立 LLM / 供应商
+        "provider": "inherit",
+        "model": {
+            "base_url": "",
+            "api_key": "",
+            "model": "",
+            # 额外请求参数（如 thinking / enable_thinking 等厂商私有字段）
+            "params": {},
+            # 读取超时（秒）；留空使用 SDK 默认
+            "timeout": None,
+            "max_retries": 3,
+        },
     },
 }
+
+
+def build_summary_model_config(summarizer_cfg: Dict[str, Any]) -> Optional["ModelConfig"]:
+    """根据 ``summarizer`` 配置构造独立的 ``ModelConfig``。
+
+    只有 ``provider == "custom"`` 且填写了 ``model.model`` 时才返回配置；
+    其余情况返回 ``None``，由调用方回落到核心 ``summary_model``。
+    """
+    if str((summarizer_cfg or {}).get("provider") or "inherit").lower() != "custom":
+        return None
+    model_cfg = dict((summarizer_cfg or {}).get("model") or {})
+    model_name = str(model_cfg.get("model") or "").strip()
+    if not model_name:
+        return None
+    from src.config import ModelConfig
+
+    params = model_cfg.get("params")
+    timeout = model_cfg.get("timeout")
+    return ModelConfig(
+        api_key=str(model_cfg.get("api_key") or ""),
+        base_url=str(model_cfg.get("base_url") or ""),
+        model=model_name,
+        params=dict(params) if isinstance(params, dict) else {},
+        timeout=timeout if timeout else None,
+        max_retries=int(model_cfg.get("max_retries", 3) or 0),
+    )
 
 
 def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:

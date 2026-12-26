@@ -853,7 +853,31 @@ class SessionManager:
             title = raw.strip().strip('"').strip("'").strip()
             if title:
                 self.rename_session(sid, title)
-            else:
-                log.debug(f"Auto-name: empty result (raw={raw!r})")
+                return
+            # A reasoning model whose ``thinking`` flag is not honoured burns
+            # the whole token budget on ``reasoning_content`` and returns an
+            # empty body. Never stay silent: fall back to the user's words so
+            # the session still gets a usable name.
+            log.warning(_i18n_t(
+                "web_ui_auto_name_empty",
+                "Auto-name: 摘要模型返回空结果，改用首条消息命名"))
         except Exception as e:
             log.error(f"Auto-name error: {e}")
+            log.warning(_i18n_t(
+                "web_ui_auto_name_fallback",
+                "Auto-name: 摘要模型调用失败，改用首条消息命名"))
+        self._fallback_name_session(sid, first_user)
+
+    def _fallback_name_session(self, sid: str, first_user: str):
+        """Name the session from the user's own words (LLM-free fallback)."""
+        text = " ".join(str(first_user or "").split())
+        if not text:
+            return
+        # Cut at the first newline/blank and clamp the length; Chinese chars
+        # carry more information per char, so use a smaller cap for CJK.
+        title = text.split("\n", 1)[0].split("。", 1)[0].split("，", 1)[0].strip()
+        limit = 20 if any("\u4e00" <= ch <= "\u9fff" for ch in title) else 40
+        if len(title) > limit:
+            title = title[:limit] + "…"
+        if title:
+            self.rename_session(sid, title)

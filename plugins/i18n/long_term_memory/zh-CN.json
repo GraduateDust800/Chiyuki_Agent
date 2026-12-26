@@ -191,6 +191,7 @@
   "long_term_memory_f893902ee4": "焦虑",
   "long_term_memory_f8af1a749f": "[最近的原始对话]\n",
   "long_term_memory_f91c8d786e": "summary 模型初始化失败: {0}",
+  "long_term_memory_custom_summarizer": "记忆总结使用独立模型: {0}",
   "long_term_memory_f924c39d99": "原话档案",
   "long_term_memory_f926b6504e": "要记住的内容，用当前角色的第一人称「我」书写；提到用户时用其昵称，不要以「用户」作主语",
   "long_term_memory_f99a417a4c": "检测到根目录旧记忆库，但目标人格目录 %s 已有数据库；为避免覆盖未自动迁移，请手动合并。",

@@ -1,0 +1,41 @@
+title: 定时提醒
+description: |
+  定时提醒 / 闹钟 / 备忘录：到点后在 QQ 群聊或私聊里提醒，
+  支持一次性和重复（每天 / 每周 / 每月 / 每隔 N 分钟）。
+  由 AI 工具（reminder_create 等）和管理员命令 /remind 共同使用。
+
+fields:
+  enabled:
+    type: boolean
+    default: true
+    description: 是否启用定时提醒（关闭后不再触发，已有提醒保留）
+
+  poll_interval:
+    type: integer
+    default: 20
+    description: 调度器检查到期提醒的间隔（秒），越小越准时
+
+  keep_fired_days:
+    type: integer
+    default: 7
+    description: 已完成的一次性提醒保留天数（过期自动清理）
+
+  max_active:
+    type: integer
+    default: 200
+    description: 同时存在的有效提醒上限，防止刷屏
+
+  retry_minutes:
+    type: integer
+    default: 60
+    description: 到点但发送失败（如 QQ 未连接）时，最多重试多久（分钟）
+
+  mention_in_group:
+    type: boolean
+    default: true
+    description: 群聊里的提醒是否 @ 设置提醒的人
+
+  prefix:
+    type: string
+    default: "⏰"
+    description: 每条提醒消息开头的表情

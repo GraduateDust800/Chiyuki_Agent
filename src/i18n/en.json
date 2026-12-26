@@ -440,6 +440,7 @@
   "models_7fa62ce9bc": "{0} (continued)",
   "models_82eddeced1": "Cannot connect to model service ({0}: {1})",
   "models_894a449bdd": "response stream interrupted and retries exhausted (model=%s): %s: %s",
+  "models_9d1f2a3c4e": "Endpoint pins %s=%s; retrying with that value (model=%s): %s",
   "models_9ef98cc659": "model stream cancelled (model=%s)",
   "models_a140d2b553": "Model request started: model=%s messages=%d attempts=%d",
   "models_a8205a3409": "response stream interrupted and cannot safely continue (model=%s): %s",

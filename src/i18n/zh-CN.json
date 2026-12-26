@@ -440,6 +440,7 @@
   "models_7fa62ce9bc": "{0} (续写)",
   "models_82eddeced1": "无法连接模型服务 ({0}: {1})",
   "models_894a449bdd": "回复传输中断且重试次数已用尽 (model=%s): %s: %s",
+  "models_9d1f2a3c4e": "端点锁定 %s=%s，自动改用该值重试 (model=%s): %s",
   "models_9ef98cc659": "模型流已被取消 (model=%s)",
   "models_a140d2b553": "模型请求开始: model=%s messages=%d attempts=%d",
   "models_a8205a3409": "回复传输中断且无法安全续写 (model=%s): %s",

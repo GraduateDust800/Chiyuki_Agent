@@ -4,6 +4,7 @@ _i18n_t = _i18n_make_t(None)
 import copy
 import json
 import random
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -126,6 +127,25 @@ def _next_param_retry(status, detail: str, base_payload: dict,
     # without naming it. Drop every remaining vendor field and retry once.
     next_blocked.update(blockable)
     return next_blocked, index
+
+
+# Subscription gateways (e.g. Volcano Ark ``/api/plan/v3``) pin some sampling
+# params per model and say so in the error body:
+#   ``temperature` only 0.6 is allowed for this model``
+# The pinned value drifts over time, so the request is retried with the value
+# the endpoint itself names instead of failing the turn.
+_ALLOWED_VALUE_RE = re.compile(
+    r"`?([A-Za-z_]\w*)`?\s+only\s+(\d+(?:\.\d+)?)\s+is\s+allowed\s+for\s+this\s+model",
+    re.IGNORECASE,
+)
+
+
+def _endpoint_pinned_param(detail: str):
+    """``("temperature", 0.6)`` when the endpoint names a pinned value."""
+    match = _ALLOWED_VALUE_RE.search(str(detail or ""))
+    if match:
+        return match.group(1).lower(), float(match.group(2))
+    return None
 
 
 @dataclass
@@ -467,6 +487,9 @@ class MainModelClient:
         blocked_params: set = set()
         candidate_index = 0
         param_attempts = 0
+        # Set once the endpoint pinned a sampling value (``temperature`` only
+        # X is allowed) and the request was retried with that exact value.
+        pinned_param_applied = False
         payload = self._build_request_payload(
             base_payload, param_candidates, candidate_index, blocked_params)
 
@@ -583,6 +606,21 @@ class MainModelClient:
                     # thinking switch) should get the next equivalent shape,
                     # not abort the turn. This is independent of the normal
                     # network retry budget.
+                    if not pinned_param_applied and param_attempts < 8:
+                        pinned = _endpoint_pinned_param(detail)
+                        if pinned is not None:
+                            pinned_name, pinned_value = pinned
+                            pinned_param_applied = True
+                            param_attempts += 1
+                            payload = self._build_request_payload(
+                                base_payload, param_candidates,
+                                candidate_index, blocked_params)
+                            payload[pinned_name] = pinned_value
+                            log.warning(_i18n_t(
+                                "models_9d1f2a3c4e",
+                                "端点锁定 %s=%s，自动改用该值重试 (model=%s): %s"),
+                                pinned_name, pinned_value, self.model, detail)
+                            continue
                     if param_attempts < 8:
                         retry = _next_param_retry(
                             status, detail, base_payload,

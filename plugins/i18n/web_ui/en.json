@@ -1042,6 +1042,8 @@
   "web_ui_9d5e3dce28": "rejected unauthenticated WebSocket connection",
   "web_ui_ac1ac96f8c": "[{0}]\n[Image](vision model not configured)",
   "web_ui_ac46099857": "Failed to clean up data for account %s",
+  "web_ui_auto_name_empty": "Auto-name: summary model returned an empty result; falling back to the first user message",
+  "web_ui_auto_name_fallback": "Auto-name: summary model call failed; falling back to the first user message",
   "web_ui_b77124367c": "serialization failed: {0}",
   "web_ui_b8ce945ed4": "You can only preview files within your own workspace",
   "web_ui_bc7bb390a3": "config root node must be an object or array",

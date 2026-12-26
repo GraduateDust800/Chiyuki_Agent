@@ -120,6 +120,30 @@ class ReplyDecider:
         # Master switch for @: quoting still works, but no at segment is ever
         # emitted when this is off.
         self.allow_at = bool(self.cfg.get("allow_at", True))
+        # A custom decision.system_prompt replaces the built-in one wholesale.
+        # The JSON output format is appended separately (see decide()), so a
+        # custom prompt never has to repeat it; but the built-in behavioural
+        # defaults (e.g. "usually reply when @'d") are then dropped from the
+        # user prompt so the custom prompt stays authoritative.
+        self.custom_prompt = bool(str(self.cfg.get("system_prompt") or "").strip())
+        self.format_spec = self._build_format_spec()
+
+    def _build_format_spec(self) -> str:
+        """JSON output contract, kept independent of any system prompt."""
+        if self.wait_cfg.get("enabled"):
+            template = _i18n_t("qq_adapter_fmt_action_wait",
+                '{"action": "reply|skip|wait", "wait_seconds": 秒数, '
+                '"reply_after_wait": true, "at_user_id": "QQ号或null", '
+                '"quote_message_id": "消息id或null", '
+                '"direction": "回复方向/语气/要点", "reason": "判断理由"}')
+        else:
+            template = _i18n_t("qq_adapter_fmt_action_now",
+                '{"action": "reply|skip", "at_user_id": "QQ号或null", '
+                '"quote_message_id": "消息id或null", '
+                '"direction": "回复方向/语气/要点", "reason": "判断理由"}')
+        header = _i18n_t("qq_adapter_fmt_header",
+            "输出格式（必须严格遵守：只输出一个 JSON 对象，不要输出任何解释或多余文字）：")
+        return header + "\n" + template
 
     def decide(self, records: List[Dict[str, Any]], pending: List[Dict[str, Any]],
                chat_label: str = "", note: str = "",
@@ -130,6 +154,9 @@ class ReplyDecider:
         catalog = (tool_catalog or "").strip()
         if catalog and self.tool_catalog_cfg.get("enabled"):
             system += "\n\n" + catalog
+        # Always pin the JSON contract at the very end of the system prompt,
+        # regardless of which system prompt (default or custom) is in use.
+        system += "\n\n" + self.format_spec
         user = self._build_user(records, pending, chat_label, note)
         log.debug("planner system prompt:\n%s", system)
         log.debug("planner user prompt:\n%s", user)
@@ -290,7 +317,8 @@ class ReplyDecider:
                     "主动发言，false 则保持沉默。"))
                 after_note = _i18n_t("qq_adapter_5efe5f48f6", "- 连续 wait 是允许的，但别用来拖时间：") + limit_note
             rules = [
-                _i18n_t("qq_adapter_63dd0b12a3", "请判断这一刻要不要以角色身份接话，并只输出如下 JSON：\n{{\"action\": \"reply|skip|wait\", \"wait_seconds\": {0}, \"reply_after_wait\": true, \"at_user_id\": \"QQ号或null\", \"quote_message_id\": \"消息id或null\", \"direction\": \"回复方向/语气/要点\", \"reason\": \"判断理由\"}}\n规则：", (int(self.wait_cfg.get("default_seconds", 30)))),
+                _i18n_t("qq_adapter_63dd0b12a3", "请判断这一刻要不要以角色身份接话，"
+                "并严格按系统提示末尾给出的 JSON 格式输出。\n规则："),
                 _i18n_t("qq_adapter_0220b18aba", "- action=reply 表示现在发言；action=skip 表示保持沉默，direction 可为空；"
                 "action=wait 表示先等一等。"),
                 _i18n_t("qq_adapter_ae7d973ab3", "- action=wait 只在对话明显没说完、对方可能马上继续发消息时使用：先不发言，等 wait_seconds 秒（默认 {0}，范围 {1}~{2}）。等待期间一旦有新消息，等待会被取消并按新消息重新判断，下次仍然可以 wait；", (format_wait_seconds(self.wait_cfg.get("default_seconds"))), (format_wait_seconds(self.wait_cfg.get("min_seconds"))), (format_wait_seconds(self.wait_cfg.get("max_seconds"))))
@@ -299,11 +327,8 @@ class ReplyDecider:
             ]
         else:
             rules = [
-                _i18n_t("qq_adapter_b224a7de84", "请判断是否要以角色身份发言，并只输出如下 JSON：\n"
-                '{"reply": true/false, "at_user_id": "QQ号或null", '
-                '"quote_message_id": "消息id或null", '
-                '"direction": "回复方向/语气/要点", "reason": "判断理由"}\n'
-                "规则："),
+                _i18n_t("qq_adapter_b224a7de84", "请判断是否要以角色身份发言，"
+                "并严格按系统提示末尾给出的 JSON 格式输出。\n规则："),
                 _i18n_t("qq_adapter_4f676cd5d0", "- reply=false 表示保持沉默，则 direction 可为空。"),
             ]
         rules.extend([
@@ -315,9 +340,14 @@ class ReplyDecider:
             "（id 可能是负数）；不要为了引用而引用。"),
             _i18n_t("qq_adapter_2ef8a6e809", "- 同一条回复一般只选 at 或 quote 其中一种，能正常接话就两个都填 null。"),
             _i18n_t("qq_adapter_3b8613b9be", "- direction 用一两句话说明该怎么回，可建议主动抛话题、接梗、吐槽或只做简短回应。"),
-            _i18n_t("qq_adapter_a39e110af7", "- 优先做自然的聊天参与者，不必每条都回复；私聊或被直接@时通常应当回复。"),
-            _i18n_t("qq_adapter_b3bb461d4b", "- 只输出 JSON。"),
         ])
+        if not self.custom_prompt:
+            # Built-in behavioural default. Dropped when a custom
+            # decision.system_prompt is configured, so that prompt (e.g. one
+            # demanding strict silence during bystander chatter) stays the
+            # final word on when to reply.
+            rules.append(_i18n_t("qq_adapter_a39e110af7", "- 优先做自然的聊天参与者，不必每条都回复；私聊或被直接@时通常应当回复。"))
+        rules.append(_i18n_t("qq_adapter_b3bb461d4b", "- 只输出 JSON。"))
         lines.append("\n".join(rules))
         return "\n".join(lines)
 

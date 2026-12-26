@@ -134,6 +134,55 @@ class DecisionParsingTest(unittest.TestCase):
         self.assertIsNone(parse_decision("无法判断"))
 
 
+class PromptFramingTest(unittest.TestCase):
+    """The classifier must treat the user message as quoted material."""
+
+    def _classify_payload(self, message="叫我干嘛，圣诞快乐倒是先说一声啊。"):
+        captured = {}
+
+        class _Resp:
+            status_code = 200
+
+            def json(self):
+                return {"choices": [{"message": {
+                    "content": '{"need_thinking": false, "reason": "闲聊"}'}}]}
+
+            def close(self):
+                pass
+
+        def _fake_post(url, headers, payload, timeout):
+            captured["payload"] = payload
+            return _Resp()
+
+        cfg = copy.deepcopy(DEFAULT_CONFIG)["classifier"]
+        cfg.update({"base_url": "https://api.test/v1", "model": "m",
+                    "cache_seconds": 0})
+        with patch("thinking_gate.classifier._post", _fake_post):
+            thinking_gate.classifier.classify(
+                message, cfg, None, history=[
+                    {"role": "assistant", "content": "主人今天想我了吗喵～"},
+                    {"role": "user", "content": "在吗"},
+                ])
+        return captured["payload"]
+
+    def test_message_is_quoted_and_declared_non_addressable(self):
+        payload = self._classify_payload()
+        system = payload["messages"][0]["content"]
+        user = payload["messages"][1]["content"]
+        # the message is delimited, not passed raw as the whole prompt
+        self.assertIn("<<<\n叫我干嘛，圣诞快乐倒是先说一声啊。\n>>>", user)
+        # the prompt explicitly says the material is not addressed to the model
+        self.assertIn("不是发给你的", user)
+        self.assertIn("不要回应", system)
+        # persona-flavoured history is present but clearly labelled
+        self.assertIn("assistant:", user)
+
+    def test_json_output_is_requested_with_fallback_path(self):
+        payload = self._classify_payload()
+        self.assertEqual(payload["response_format"], {"type": "json_object"})
+        self.assertEqual(payload["temperature"], 0)
+
+
 class PluginDecisionTest(unittest.TestCase):
     def _plugin(self, **overrides):
         plugin = thinking_gate.ThinkingGatePlugin()

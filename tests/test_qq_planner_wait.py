@@ -166,8 +166,9 @@ class DeciderWaitParseTest(unittest.TestCase):
         # Still one plain summarise call: no OpenAI tool definitions.
         self.assertEqual(client.calls[0]["extra"], {})
         user = client.calls[0]["user"]
-        self.assertIn('"action": "reply|skip|wait"', user)
-        self.assertIn("wait_seconds", user)
+        system = client.calls[0]["system"]
+        self.assertIn('"action": "reply|skip|wait"', system)
+        self.assertIn("wait_seconds", system)
         self.assertIn("等待期间一旦有新消息", user)
         # Consecutive waits are allowed, but the prompt states the cap.
         self.assertIn("连续 wait 是允许的", user)

@@ -111,15 +111,30 @@ class LongTermMemoryPlugin(Plugin):
 
         debug = bool(config.get("debug"))
 
-        # summary 模型（同时用于记忆抽取与关键词提取）
+        # summary 模型（同时用于记忆抽取与关键词提取）。
+        # summarizer.provider=custom 时使用插件自带的独立 LLM/供应商，
+        # 否则沿用核心配置的 summary_model。
         summary_client = None
         summary_cfg = getattr(ctx.app_config, "summary_model", None) if ctx.app_config else None
         fallback_base_url = getattr(summary_cfg, "base_url", "") or ""
         fallback_api_key = getattr(summary_cfg, "api_key", "") or ""
-        if summary_cfg is not None and config.get("summarizer", {}).get("enabled", True):
+        summarizer_cfg = config.get("summarizer", {}) or {}
+        if summarizer_cfg.get("enabled", True):
             try:
                 from src.models import SummaryModelClient
-                summary_client = SummaryModelClient(summary_cfg)
+                from .config import build_summary_model_config
+
+                custom_cfg = build_summary_model_config(summarizer_cfg)
+                if custom_cfg is not None:
+                    summary_client = SummaryModelClient(custom_cfg)
+                    fallback_base_url = custom_cfg.base_url or fallback_base_url
+                    fallback_api_key = custom_cfg.api_key or fallback_api_key
+                    log.info(_i18n_t(
+                        "long_term_memory_custom_summarizer",
+                        "记忆总结使用独立模型: {0}", (custom_cfg.model),
+                    ))
+                elif summary_cfg is not None:
+                    summary_client = SummaryModelClient(summary_cfg)
             except Exception as exc:
                 log.error(_i18n_t("long_term_memory_f91c8d786e", "summary 模型初始化失败: {0}", (exc)))
 

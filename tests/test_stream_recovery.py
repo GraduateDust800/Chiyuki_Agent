@@ -21,6 +21,8 @@ import threading
 import unittest
 from types import SimpleNamespace
 
+import requests
+
 from src.models import MainModelClient
 from src.stream import StreamProcessor
 from src.summarizer import ThinkingSummarizer
@@ -120,8 +122,10 @@ class _Response:
     status_code = 200
     headers = {}
 
-    def __init__(self, chunks):
+    def __init__(self, chunks, status=200, error=None):
         self._chunks = list(chunks)
+        self.status_code = status
+        self._error = error or {}
 
     def iter_lines(self):
         for chunk in self._chunks:
@@ -129,7 +133,7 @@ class _Response:
         yield b"data: [DONE]"
 
     def json(self):
-        return {}
+        return self._error
 
     def close(self):
         pass
@@ -278,6 +282,46 @@ class StreamContinuationTest(unittest.TestCase):
         yielded = list(client.stream_chat([{"role": "user", "content": "hi"}]))
         self.assertEqual(_text_of(yielded), "正常回复")
         self.assertEqual(len(session.posts), 1)
+
+
+class EndpointPinnedParamTest(unittest.TestCase):
+    """A pinned sampling value (``temperature`` only X is allowed) is adopted."""
+
+    def test_pinned_temperature_is_adopted_from_the_error(self):
+        error = {"error": {"message": "`temperature` only 0.6 is allowed for this model"}}
+        responses = [
+            _Response([], status=400, error=error),
+            _Response([
+                {"choices": [{"delta": {"content": "主人好呀喵~"}}]},
+                {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+            ]),
+        ]
+        client, session = _client(responses, params={"temperature": 1})
+        yielded = list(client.stream_chat([{"role": "user", "content": "hi"}]))
+
+        self.assertEqual(_text_of(yielded), "主人好呀喵~")
+        self.assertEqual(len(session.posts), 2)
+        self.assertEqual(session.posts[0]["temperature"], 1)
+        # The retry uses the exact value the endpoint names, so a drifting
+        # pin (1 → 0.6) never kills a whole turn.
+        self.assertEqual(session.posts[1]["temperature"], 0.6)
+
+    def test_other_400_errors_are_still_raised(self):
+        error = {"error": {"message": "`messages` is malformed"}}
+        responses = [
+            _Response([], status=400, error=error),
+            _Response([
+                {"choices": [{"delta": {"content": "答案"}}]},
+                {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+            ]),
+        ]
+        client, session = _client(responses, params={"temperature": 1})
+        # Unrelated 400 keeps surfacing as an error, and the pinned-value
+        # path never fires for a field it does not name.
+        with self.assertRaises(requests.exceptions.HTTPError):
+            list(client.stream_chat([{"role": "user", "content": "hi"}]))
+        self.assertEqual(len(session.posts), 1)
+        self.assertEqual(session.posts[0]["temperature"], 1)
 
 
 if __name__ == "__main__":

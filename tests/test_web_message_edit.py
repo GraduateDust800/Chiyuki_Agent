@@ -113,6 +113,32 @@ class WebMessageEditTest(unittest.TestCase):
         self.answers.append(answer)
         return answer
 
+    def _fake_model_with_timeline(self, message, history, callbacks=None, **kwargs):
+        """Simulate a complete model/tool round without calling a real model."""
+        callbacks = callbacks or {}
+        callbacks["thinking:start"]({})
+        callbacks["thinking:summary_chunk"]({"step": 1, "text": "检查输入"})
+        callbacks["thinking:block"]({
+            "step": 1, "block": "hidden raw reasoning", "summary": "检查输入",
+        })
+        callbacks["thinking:end"]({})
+        callbacks["tool:streaming"]({"id": "call-1", "name": "echo"})
+        callbacks["tool:args"]({"id": "call-1", "text": '{"text":"hello"}'})
+        callbacks["tool:ready"]({"id": "call-1", "name": "echo"})
+        callbacks["tool:exec"]({
+            "id": "call-1", "name": "echo", "arguments": {"text": "hello"},
+        })
+        callbacks["tool:result"]({
+            "id": "call-1", "name": "echo", "output": "工具结果:hello",
+        })
+        answer = f"回答:{message}"
+        self.answers.append(answer)
+        if callbacks.get("answer:chunk"):
+            callbacks["answer:start"]({})
+            callbacks["answer:chunk"]({"text": answer})
+            callbacks["answer:end"]({})
+        return answer
+
     def _call(self, event, data):
         handler = self.sio.handlers["/"][event]
         asyncio.run(handler(self.sid, data))
@@ -196,6 +222,80 @@ class WebMessageEditTest(unittest.TestCase):
             "session_id": self.session_id, "assistant_index": 1, "version_index": 1,
         })
         self.assertEqual(self.session.conversation_history[3]["content"], "回答:第二问")
+
+    def test_full_web_timeline_is_persisted_with_user_and_assistant_messages(self):
+        from plugins.web_ui import storage
+
+        # Also cover non-streaming turns: their final answer has no live chunks.
+        self.sm.set_session_stream(self.session_id, False, None)
+        self.session._process_with_history = self._fake_model_with_timeline
+        self._call("send_message", {
+            "session_id": self.session_id,
+            "message": "请记录这一轮",
+            "display": "请记录这一轮",
+            "attachments": [],
+            "images": [],
+        })
+
+        history = self.session.conversation_history
+        self.assertEqual([m["role"] for m in history], ["user", "assistant"])
+        self.assertEqual(history[0]["content"], "请记录这一轮")
+        self.assertEqual(history[1]["content"], self.answers[-1])
+        web = history[1]["web"]
+        self.assertEqual(web["thinking"]["blocks"], [
+            {"step": 1, "raw": "检查输入"},
+        ])
+        self.assertFalse(web["thinking"]["active"])
+        self.assertTrue(web["thinking"]["done"])
+        self.assertEqual([p["type"] for p in web["parts"]], ["tool", "answer"])
+        tool, answer = web["parts"]
+        self.assertEqual(tool["args"], {"text": "hello"})
+        self.assertEqual(tool["output"], "工具结果:hello")
+        self.assertEqual(tool["status"], "done")
+        self.assertEqual(answer["text"], self.answers[-1])
+
+        # What the browser receives after a restart is the same complete record.
+        stored = storage.load_session_data(self.session_id, None)
+        self.assertEqual(stored["history"], history)
+
+    def test_reply_versions_keep_and_restore_their_own_web_timeline(self):
+        old_web = {
+            "thinking": {
+                "active": False, "done": True, "elapsed_ms": 12,
+                "blocks": [{"step": 1, "raw": "旧思考"}],
+            },
+            "parts": [{
+                "type": "tool", "id": "old-call", "name": "old_tool",
+                "args": {}, "output": "旧工具结果", "status": "done",
+            }],
+        }
+        self.session.conversation_history.extend([
+            {"role": "user", "content": "问题"},
+            {"role": "assistant", "content": "旧回答", "web": old_web},
+        ])
+        self.session._process_with_history = self._fake_model_with_timeline
+        self._call("regenerate", {"session_id": self.session_id, "turn_index": 0})
+
+        user, assistant = self.session.conversation_history
+        self.assertEqual(user["replies"][0]["web"], old_web)
+        self.assertEqual(
+            user["replies"][1]["web"]["thinking"]["blocks"][0]["raw"],
+            "检查输入",
+        )
+
+        self._call("select_version", {
+            "session_id": self.session_id, "assistant_index": 0, "version_index": 0,
+        })
+        self.assertEqual(assistant["content"], "旧回答")
+        self.assertEqual(assistant["web"], old_web)
+        changed = [d for e, d in self.events if e == "version:changed"]
+        self.assertEqual(changed[-1]["web"], old_web)
+
+        self._call("select_version", {
+            "session_id": self.session_id, "assistant_index": 0, "version_index": 1,
+        })
+        self.assertEqual(assistant["content"], "回答:问题")
+        self.assertEqual(assistant["web"]["parts"][0]["output"], "工具结果:hello")
 
     def test_unknown_index_is_reported_and_history_untouched(self):
         self._seed()

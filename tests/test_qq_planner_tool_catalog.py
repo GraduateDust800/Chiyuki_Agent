@@ -269,7 +269,10 @@ class DeciderCatalogTest(unittest.TestCase):
         )
         decider.decide([], [], "QQ群", "", CATALOG)
         call = client.calls[0]
-        self.assertEqual(call["system"], "SYS\n\n【角色设定】\nPERSONA\n\n" + CATALOG)
+        self.assertEqual(
+            call["system"],
+            "SYS\n\n【角色设定】\nPERSONA\n\n" + CATALOG + "\n\n" + decider.format_spec,
+        )
         # Still a plain summarise call: no OpenAI tool definitions.
         self.assertNotIn("tools", call["extra"])
         self.assertEqual(call["extra"], {})
@@ -281,7 +284,7 @@ class DeciderCatalogTest(unittest.TestCase):
             client, {"enabled": True, "system_prompt": "SYS",
                      "tool_catalog": {"enabled": False}})
         decider.decide([], [], "QQ群", "", CATALOG)
-        self.assertEqual(client.calls[0]["system"], "SYS")
+        self.assertEqual(client.calls[0]["system"], "SYS\n\n" + decider.format_spec)
 
     def test_catalog_ignored_when_planner_never_got_one(self):
         client = FakeSummary()
@@ -289,7 +292,7 @@ class DeciderCatalogTest(unittest.TestCase):
             client, {"enabled": True, "system_prompt": "SYS",
                      "tool_catalog": {"enabled": True}})
         decider.decide([], [], "QQ群", "")
-        self.assertEqual(client.calls[0]["system"], "SYS")
+        self.assertEqual(client.calls[0]["system"], "SYS\n\n" + decider.format_spec)
 
 
 class AdapterCatalogHookTest(unittest.TestCase):

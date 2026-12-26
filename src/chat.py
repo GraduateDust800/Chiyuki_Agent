@@ -989,7 +989,7 @@ class ChatSession:
             rich_section = f"{blocks_section(style)}\n" if style else ""
             content = (
                 "## Basic Information\n"
-                "- You are an AI agent running locally on the user's computer.\n"
+                "- You are an AI model running in the cloud, and you can remotely operate the user's computer (read/write files, run commands).\n"
                 "- You can assist the user in operating the computer, including writing large files and executing commands.\n"
                 f"- Your model name is: {self._effective_main_client().model}\n"
                 "- This section is injected by the program at startup. It is only the\n"

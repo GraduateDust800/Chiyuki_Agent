@@ -173,6 +173,33 @@ fields:
       enabled:
         type: boolean
         default: true
+      provider:
+        type: string
+        default: inherit
+        description: 'inherit: 沿用核心配置的 summary_model（默认） custom : 使用 model 段指定的独立模型 / 供应商（OpenAI 兼容接口）'
+      model:
+        type: object
+        fields:
+          base_url:
+            type: string
+            default: ''
+          api_key:
+            type: string
+            default: ''
+          model:
+            type: string
+            default: ''
+          params:
+            type: object
+            default: {}
+            description: 额外请求参数，原样并入请求体；厂商私有字段（如 thinking）自动走 extra_body
+          timeout:
+            type: number
+            default: null
+            description: 读取超时（秒）；留空使用 SDK 默认
+          max_retries:
+            type: integer
+            default: 3
       temperature:
         type: number
         default: 0.5

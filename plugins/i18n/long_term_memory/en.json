@@ -191,6 +191,7 @@
   "long_term_memory_f893902ee4": "anxious",
   "long_term_memory_f8af1a749f": "[recent original conversation]\n",
   "long_term_memory_f91c8d786e": "failed to initialize summary model: {0}",
+  "long_term_memory_custom_summarizer": "memory summarizer uses standalone model: {0}",
   "long_term_memory_f924c39d99": "Archive",
   "long_term_memory_f926b6504e": "The content to remember, written in the current character's first person \"I\"; when mentioning the user, use their nickname, and do not use \"user\" as the subject",
   "long_term_memory_f99a417a4c": "Detected an old memory store in the root directory, but the target persona directory %s already has a database; to avoid overwriting, automatic migration was not performed. Please merge manually.",

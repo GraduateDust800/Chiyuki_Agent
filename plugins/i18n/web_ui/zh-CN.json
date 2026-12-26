@@ -1042,6 +1042,8 @@
   "web_ui_9d5e3dce28": "拒绝未登录的 WebSocket 连接",
   "web_ui_ac1ac96f8c": "[{0}]\n[图片](未配置视觉模型)",
   "web_ui_ac46099857": "清理账号 %s 的数据失败",
+  "web_ui_auto_name_empty": "Auto-name: 摘要模型返回空结果，改用首条消息命名",
+  "web_ui_auto_name_fallback": "Auto-name: 摘要模型调用失败，改用首条消息命名",
   "web_ui_b77124367c": "序列化失败: {0}",
   "web_ui_b8ce945ed4": "只能预览自己工作区内的文件",
   "web_ui_bc7bb390a3": "配置根节点必须是对象或数组",

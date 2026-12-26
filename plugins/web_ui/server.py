@@ -136,8 +136,8 @@ def _sent_files_from_parts(parts: List[dict]) -> List[dict]:
 
     The ``file_share`` tool answers with ``{success, message, files: [...]}`` on
     the WebUI and the browser appends those records to the end of the assistant
-    bubble. Tool parts themselves are not persisted, so the records are copied
-    onto the assistant history entry to keep the cards after a reload.
+    bubble. The records are also copied onto the assistant history entry so
+    delivered files remain available independently of the tool-card timeline.
     """
     files: List[dict] = []
     seen = set()
@@ -320,6 +320,18 @@ def _reply_slot(history: List[dict], user_idx: int) -> Optional[int]:
     return None
 
 
+def _reply_record(assistant_entry: dict) -> dict:
+    """Browser-facing snapshot of one reply, including its full turn timeline."""
+    record = {
+        'content': str(assistant_entry.get('content') or ''),
+        'attachments': list(assistant_entry.get('attachments') or []),
+    }
+    web = assistant_entry.get('web')
+    if isinstance(web, dict):
+        record['web'] = copy.deepcopy(web)
+    return record
+
+
 def _reply_versions(user_entry: Any) -> List[dict]:
     """Normalize the stored reply versions of a user history entry."""
     raw = user_entry.get('replies') if isinstance(user_entry, dict) else None
@@ -327,10 +339,7 @@ def _reply_versions(user_entry: Any) -> List[dict]:
     if isinstance(raw, list):
         for item in raw:
             if isinstance(item, dict):
-                versions.append({
-                    'content': str(item.get('content') or ''),
-                    'attachments': list(item.get('attachments') or []),
-                })
+                versions.append(_reply_record(item))
             elif isinstance(item, str):
                 versions.append({'content': item, 'attachments': []})
     return versions
@@ -356,10 +365,7 @@ MAX_REPLY_VERSIONS = 20
 def _remember_reply(user_entry: dict, assistant_entry: dict) -> None:
     """Append a freshly generated reply to the turn's version list and select it."""
     versions = _reply_versions(user_entry)
-    versions.append({
-        'content': str(assistant_entry.get('content') or ''),
-        'attachments': list(assistant_entry.get('attachments') or []),
-    })
+    versions.append(_reply_record(assistant_entry))
     if len(versions) > MAX_REPLY_VERSIONS:
         versions = versions[len(versions) - MAX_REPLY_VERSIONS:]
     user_entry['replies'] = versions
@@ -393,10 +399,7 @@ def _select_reply(history: List[dict], assistant_ordinal: int,
     versions = _reply_versions(user_entry)
     if not versions:
         # Legacy conversation: the single stored reply is the version list.
-        versions = [{
-            'content': str(assistant.get('content') or ''),
-            'attachments': list(assistant.get('attachments') or []),
-        }]
+        versions = [_reply_record(assistant)]
         user_entry['replies'] = versions
         user_entry['reply_index'] = 0
     if version_index < 0 or version_index >= len(versions):
@@ -408,6 +411,11 @@ def _select_reply(history: List[dict], assistant_ordinal: int,
         assistant['attachments'] = attachments
     else:
         assistant.pop('attachments', None)
+    web = chosen.get('web')
+    if isinstance(web, dict):
+        assistant['web'] = copy.deepcopy(web)
+    else:
+        assistant.pop('web', None)
     user_entry['reply_index'] = version_index
     return {
         'assistant_index': assistant_ordinal,
@@ -415,6 +423,8 @@ def _select_reply(history: List[dict], assistant_ordinal: int,
         'versions': len(versions),
         'content': assistant['content'],
         'attachments': attachments,
+        # ``None`` explicitly clears the previous version's timeline.
+        'web': copy.deepcopy(web) if isinstance(web, dict) else None,
     }
 
 
@@ -1304,6 +1314,30 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
         """Snapshot the live turn and history atomically for ``switch_session``."""
         with _live_lock:
             return _live_snapshot_locked(session_id), list(history)
+
+    def _live_web_record(session_id: str, answer: str) -> Optional[dict]:
+        """Capture everything the WebUI showed for a completed assistant turn.
+
+        ``conversation_history`` intentionally keeps only model-facing text.
+        The UI-only ``web`` field stores the displayed thinking summaries, all
+        tool arguments/results, questions and intermediate/final answer parts.
+        ``ChatSession`` strips this field before sending history to the model.
+        """
+        with _live_lock:
+            snapshot = _live_snapshot_locked(session_id)
+        if snapshot is None:
+            return None
+        parts = copy.deepcopy(snapshot.get('parts') or [])
+        # Non-streaming sessions deliberately emitted no answer events. Add the
+        # canonical final answer after the captured thinking/tool timeline.
+        if answer and not any(part.get('type') == 'answer' for part in parts):
+            parts.append({
+                'type': 'answer', 'id': uuid.uuid4().hex, 'text': answer,
+            })
+        thinking = copy.deepcopy(snapshot.get('thinking') or {})
+        thinking['active'] = False
+        thinking['done'] = bool(thinking.get('done') or thinking.get('blocks'))
+        return {'thinking': thinking, 'parts': parts}
 
     def _live_commit(session_id: str, record) -> None:
         """Finish the live turn and append its final history entries atomically.
@@ -3825,6 +3859,7 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
             # atomically, so a concurrent ``switch_session`` cannot replay a
             # turn that is both in history and in the live snapshot.
             flush()
+            web_record = _live_web_record(session_id, answer)
 
             def record():
                 s.conversation_history.append(user_entry)
@@ -3839,6 +3874,8 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
                     sent_files = _live_sent_files(session_id)
                     if sent_files:
                         assistant_entry["attachments"] = sent_files
+                    if web_record:
+                        assistant_entry["web"] = web_record
                     s.conversation_history.append(assistant_entry)
 
             _live_commit(session_id, record)
@@ -4322,10 +4359,7 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
             slot = _reply_slot(history, user_idx)
             if slot is not None:
                 old_entry = history[slot]
-                record = {
-                    'content': str(old_entry.get('content') or ''),
-                    'attachments': list(old_entry.get('attachments') or []),
-                }
+                record = _reply_record(old_entry)
                 versions = _reply_versions(user_entry)
                 if versions:
                     index = _version_index(user_entry, len(versions))
@@ -4362,6 +4396,7 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
                 # is looking at with whatever this orphan produced.
                 return ""
             flush()
+            web_record = _live_web_record(session_id, answer)
 
             def record():
                 # A rerun that produced nothing (stopped by the user, or cut by
@@ -4375,6 +4410,8 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
                 sent_files = _live_sent_files(session_id)
                 if sent_files:
                     assistant_entry["attachments"] = sent_files
+                if web_record:
+                    assistant_entry["web"] = web_record
                 s.conversation_history.append(assistant_entry)
                 _remember_reply(user_entry, assistant_entry)
 
@@ -4713,6 +4750,7 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
                 if attachments_meta:
                     user_entry["attachments"] = attachments_meta
             flush()
+            web_record = _live_web_record(session_id, answer)
 
             def record():
                 if user_entry is not None:
@@ -4723,6 +4761,8 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
                     sent_files = _live_sent_files(session_id)
                     if sent_files:
                         assistant_entry["attachments"] = sent_files
+                    if web_record:
+                        assistant_entry["web"] = web_record
                     s.conversation_history.append(assistant_entry)
 
             _live_commit(session_id, record)
