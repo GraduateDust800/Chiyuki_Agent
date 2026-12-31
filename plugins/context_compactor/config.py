@@ -41,6 +41,13 @@ _SYSTEM_PROMPT_ZH = _i18n_t("context_compactor_6dd342d276", """你是一个对�
 3. 新消息未提及、但仍然有效的旧信息（目标、约定、文件路径、未解决的问题）继续保留；
 4. 删掉已经过时或被推翻的内容。
 
+【按对话类型调整详略】
+先判断这段历史的性质，再决定各小节的份量：
+- 编程 / agent 任务：重点保留文件路径、命令、报错原文、代码符号与环境配置；
+  「工作状态」必须区分已验证与未验证的改动，被推翻的结论要标注出来。
+- 日常对话：重点保留正在聊的话题、对用户的称呼与偏好、情绪状态、未尽的话题、
+  双方的约定或承诺；客套话可以压缩，但用户在意的事情不能丢。
+
 【输出模板】
 按下表分节输出；某节没有内容就写「无」，不要删掉该节：
 【目标】用户当前的目标与需求
@@ -78,6 +85,11 @@ When a <previous_checkpoint> block is present, it is the checkpoint of the older
 2. Move items the new messages completed from "Active" to "Completed"; drop resolved items from "Blocked".
 3. Keep older information the new messages do not mention but that is still valid (goals, agreements, file paths, open problems).
 4. Drop anything obsolete or superseded.
+
+ADAPT TO THE CONVERSATION TYPE
+Decide what kind of history this is and weight the sections accordingly:
+- Coding / agent work: prioritise file paths, commands, verbatim error text, code symbols and environment details; in [Work State], distinguish verified from unverified changes and flag superseded conclusions.
+- Casual conversation: prioritise the ongoing topic, how the user is addressed and their preferences, emotional state and open personal threads, and any promises or arrangements; compress pleasantries, but never drop something the user cares about.
 
 OUTPUT TEMPLATE
 Produce exactly these sections; write "none" for an empty one, never drop a section:
@@ -144,6 +156,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "min_messages": 12,
     # 压缩时保留最近这么多条消息不参与摘要（会向前对齐工具消息边界）。
     "keep_recent_messages": 8,
+    # 切点回退上限：压缩时把保留段起点回退到最近一条 user 消息，让「当前
+    # 用户请求 + 它引发的整条工具调用链」完整留在正文里（对编码 / agent 任务
+    # 至关重要）。尾部条数超过该上限就放弃回退，防止超长工具链撑爆保留段；
+    # 0 表示关闭回退。
+    "tail_max_messages": 24,
 
     # ---- 输入分级降级（参考 opencode 的分级裁剪）-----------------------------
     # 转录超出 max_input_chars 时按档位降级，而不是一刀截断：

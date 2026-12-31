@@ -24,6 +24,10 @@ fields:
     type: integer
     default: 8
     description: 压缩时保留最近这么多条消息不参与摘要（会自动向前对齐工具消息边界）。
+  tail_max_messages:
+    type: integer
+    default: 24
+    description: 切点回退上限：压缩时把保留段起点回退到最近一条用户消息，让当前请求引发的整条工具调用链完整留在正文里；尾部超过该上限时放弃回退，0 表示关闭。
   max_message_chars:
     type: integer
     default: 2000

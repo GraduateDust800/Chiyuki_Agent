@@ -175,8 +175,14 @@ class QQAdapterPlugin(Plugin):
             workspace_store=workspace_store,
         )
 
-        persona = getattr(ctx.app_config.main_model, "system_prompt", "") or ""
-        decider = build_decider(config.get("decision", {}), ctx.app_config, persona=persona)
+        main = ctx.app_config.main_model
+        persona = getattr(main, "system_prompt", "") or ""
+        character_id = str(getattr(main, "character_id", "") or "")
+        # The global nickname is what the base decider's ``{bot_name}`` resolves
+        # to; a profile that sets ``bot_name`` gets its own decider.
+        bot_nickname = str(((config.get("bot") or {}).get("nickname")) or "")
+        decider = build_decider(config.get("decision", {}), ctx.app_config, persona=persona,
+                                character_id=character_id, bot_name=bot_nickname)
         segment_cfg = (config.get("reply", {}) or {}).get("segmentation", {}) or {}
         segmenter = build_segmenter(segment_cfg.get("smart", {}) or {}, ctx.app_config)
 
@@ -191,7 +197,7 @@ class QQAdapterPlugin(Plugin):
                             vision=vision, main_supports_vision=supports_vision,
                             segmenter=segmenter,
                             hook_manager=kwargs.get('hook_manager', ctx.hook_manager),
-                            app_config=ctx.app_config)
+                            app_config=ctx.app_config, character_id=character_id)
         adapter.register_tools(kwargs.get('tool_registry', ctx.tool_registry))
 
         if getattr(ctx.cli_args, 'qq_debug', False):

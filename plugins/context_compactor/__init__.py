@@ -11,6 +11,12 @@
   ``history``，其它前端无需改动即可生效。
 * **工具调用安全**：切分点会向前对齐到非 ``tool`` 消息，避免留下孤立的
   工具结果（API 会因此报 400）。
+* **回合完整的保留段（对 agent / 编码场景尤其重要）**：切点会回退到最近的
+  一条用户消息（受 ``tail_max_messages`` 上限约束），让「当前用户请求 +
+  它引发的整条工具调用链」原样留在正文里，而不是被摘要拦腰截断。
+* **工具结果按名标注**：转录里把匿名 ``[tool]`` 结果标成
+  ``[tool:函数名]``（从 assistant 的 ``tool_calls`` 反查 ``tool_call_id``），
+  摘要模型能把命令输出、文件内容等正确归位。
 * **增量 checkpoint（参考 opencode）**：上一次的摘要会在下一轮转录里标成
   ``<previous_checkpoint>``，摘要模型在它基础上做增量更新——「新的赢」、
   调和「工作状态 / 下一步」、精确保留路径与报错原文——而不是把旧摘要
@@ -25,6 +31,9 @@
   主模型的回复指令（「请自然地回复最后这条消息」等），并包进
   ``<conversation_history>`` 数据定界符；提示词要求第三人称客观总结，
   禁止扮演或续写对话，避免摘要变成一段角色台词。
+* **按对话类型自适应**：提示词要求摘要模型先判断历史是对话（编码 / agent
+  任务 vs 日常闲聊）再分配各节详略——编码任务保全路径、命令、报错原文与
+  验证状态；日常对话保全话题、称呼偏好、情绪与未尽事宜。
 * **失败不丢历史**：摘要失败时保留原始历史并进入冷却，交给核心层的
   条数裁剪兜底。
 * **可配置**：阈值、保留条数、输入上限、提示词等见
@@ -1005,6 +1014,7 @@ class ContextCompactorPlugin(Plugin):
     def _render_digest_transcript(self, messages: List[dict], cfg: dict) -> str:
         max_chars = max(200, int(cfg.get("max_message_chars", 1200) or 1200))
         budget = max(1000, int(cfg.get("max_transcript_chars", 12000) or 12000))
+        tool_names = self._tool_call_names(messages)
         lines: List[str] = []
         used = 0
         for msg in messages:
@@ -1016,7 +1026,12 @@ class ContextCompactorPlugin(Plugin):
                 continue
             if len(text) > max_chars:
                 text = text[:max_chars] + " …[truncated]"
-            line = f"[{role}] {text}"
+            if role == "tool":
+                name = tool_names.get(str(msg.get("tool_call_id") or ""))
+                tag = f"tool:{name}" if name else "tool"
+            else:
+                tag = role
+            line = f"[{tag}] {text}"
             if used + len(line) > budget:
                 break
             lines.append(line)
@@ -1162,6 +1177,8 @@ class ContextCompactorPlugin(Plugin):
         # 向前对齐：保留段的首条消息不能是孤立的 tool 结果。
         while split < len(history) and history[split].get("role") == "tool":
             split += 1
+        # 回退切点：让最近一轮「用户请求 + 它引发的全部工具调用」完整保留。
+        split = self._extend_tail_to_exchange(history, split)
         if split <= 0:
             return ""
 
@@ -1177,6 +1194,30 @@ class ContextCompactorPlugin(Plugin):
         # 切片赋值保持列表对象不变，前端持有的 history 引用依然有效。
         history[:] = [summary_msg] + history[split:]
         return summary
+
+    def _extend_tail_to_exchange(self, history: list, split: int) -> int:
+        """把切点回退到最近一条用户消息，保住完整的「当前任务」。
+
+        agent 任务里一条用户请求后面往往跟着一长串 assistant↔tool 消息；
+        固定条数的保留段经常把这条链拦腰截断——出发点进了摘要、中间结果留在
+        正文（或反过来），主模型只能靠摘要反推自己刚做了什么。把切点回退到
+        最近的 ``user`` 消息（含切点本身，若是 user），整个未完成回合就原样
+        留在正文里，对编码 / agent 任务的连续性至关重要。
+
+        ``tail_max_messages`` 限制回退幅度：回退后尾部条数超过上限就放弃，
+        避免超长工具链把保留段重新撑爆；设置为 0 可整体关闭该行为。日常
+        闲聊里最近一条 user 消息几乎总在保留段内，回退最多前移一条，行为
+        与原来几乎一致。
+        """
+        tail_max = int(self._config.get("tail_max_messages", 24) or 0)
+        if tail_max <= 0 or split <= 0:
+            return split
+        low = max(1, len(history) - tail_max)
+        for i in range(split, low - 1, -1):
+            msg = history[i]
+            if isinstance(msg, dict) and str(msg.get("role") or "").lower() == "user":
+                return i
+        return split
 
     def _build_summary_message(self, summary: str, count: int) -> dict:
         role = str(self._config.get("summary_role", "system") or "system").lower()
@@ -1322,6 +1363,7 @@ class ContextCompactorPlugin(Plugin):
         total_tools = sum(
             1 for m in messages
             if isinstance(m, dict) and str(m.get("role") or "").lower() == "tool")
+        tool_names = self._tool_call_names(messages)
         tool_seen = 0
         omitted_label = _i18n_t("context_compactor_0d08d5c7a2", "结果省略") if zh else "result omitted"
         lines: List[str] = []
@@ -1337,10 +1379,12 @@ class ContextCompactorPlugin(Plugin):
                 tool_seen += 1
                 if level >= 3:
                     continue
+                name = tool_names.get(str(msg.get("tool_call_id") or ""))
+                tool_label = f"[tool:{name}]" if name else "[tool]"
                 if level == 2 and (total_tools - tool_seen) >= keep_stub_tools:
                     text = self._message_text(msg)
                     lines.append(
-                        f"[tool] <{omitted_label} {len(text)} chars>")
+                        f"{tool_label} <{omitted_label} {len(text)} chars>")
                     continue
                 cap = tool_cap_tight if level >= 1 else tool_cap
             else:
@@ -1355,8 +1399,37 @@ class ContextCompactorPlugin(Plugin):
                 continue
             if len(text) > cap:
                 text = self._truncate_middle(text, cap)
-            lines.append(f"[{role}] {text}")
+            if role == "tool":
+                lines.append(f"{tool_label} {text}")
+            else:
+                lines.append(f"[{role}] {text}")
         return "\n".join(lines)
+
+    @staticmethod
+    def _tool_call_names(messages: List[dict]) -> Dict[str, str]:
+        """建立 ``tool_call_id → 函数名`` 的映射。
+
+        tool 结果消息只带 ``tool_call_id``，转录里只能写成匿名的 ``[tool]``；
+        摘要模型不知道每个结果来自哪个工具，编码 / agent 场景下容易把命令输出
+        和文件读取结果张冠李戴。从 assistant 消息的 ``tool_calls`` 里找到对应
+        的函数名，把结果行标成 ``[tool:read_file]`` 之类，可显著提升摘要里
+        工具结果的准确归属。
+        """
+        names: Dict[str, str] = {}
+        for msg in messages:
+            if not isinstance(msg, dict):
+                continue
+            calls = msg.get("tool_calls")
+            if not isinstance(calls, list):
+                continue
+            for call in calls:
+                if not isinstance(call, dict):
+                    continue
+                fn = call.get("function") or {}
+                call_id = str(call.get("id") or "").strip()
+                if call_id:
+                    names[call_id] = str(fn.get("name") or "")
+        return names
 
     def _zh(self) -> bool:
         return str(self._language or "").lower().startswith("zh")

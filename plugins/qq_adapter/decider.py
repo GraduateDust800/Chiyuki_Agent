@@ -4,6 +4,11 @@ When enabled, group messages that are not a direct @/wake word are handed to a
 separate model. It reads the character persona plus the recent chat history and
 returns a JSON verdict: whether to reply, whom to @ / which message to quote,
 and a short reply direction fed to the main agent.
+
+``decision.system_prompt`` (and the persona appended to it) may contain
+``{placeholder}`` tokens - ``{character_id}``, ``{character_name}``,
+``{bot_name}``, ``{model}``, ``{time}`` ... - resolved per call; see
+:data:`DECISION_PLACEHOLDERS`.
 """
 from __future__ import annotations
 from src.i18n import make_t as _i18n_make_t
@@ -17,6 +22,7 @@ from typing import Any, Dict, List, Optional
 from src.config import ModelConfig
 from src.models import SummaryModelClient
 from src.logger import get_logger
+from src.prompt_placeholders import build_context as _build_placeholder_context
 
 from .tool_catalog import normalize_catalog_config
 from .waiting import (budget_text, coerce_wait_seconds, format_wait_seconds,
@@ -25,6 +31,58 @@ from .waiting import (budget_text, coerce_wait_seconds, format_wait_seconds,
 log = get_logger("qq_adapter.planner")
 
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
+
+# Placeholders honoured in ``decision.system_prompt`` and in the persona text
+# appended to it. Spelled ``{name}`` or ``{{name}}``. The core's upper-case
+# spellings (``{CHARACTER_ID}``, ``{BOT_NAME}``, ``{MODEL}``, ``{DATE}``,
+# ``{TIME}`` ...) work here too - see :data:`src.prompt_placeholders.PLACEHOLDER_NAMES`.
+DECISION_PLACEHOLDERS = (
+    "character_id",    # persona ``character_id`` (the key the persona store uses)
+    "character_name",  # persona display name; falls back to character_id
+    "bot_name",        # name the bot goes by in this chat (profile bot_name /
+                       # bot.nickname); falls back to character_name
+    "model",           # decision model name
+    "date", "time", "datetime", "weekday", "timezone",
+)
+
+# Unlike the core renderer - upper-case only, because lower-case braces there
+# belong to other template layers (i18n, long-term memory, waifu templates) -
+# this one accepts both spellings: the decision prompt is never run through
+# ``str.format`` or an i18n layer, so a lower-case token cannot collide with
+# anything. Unknown tokens are kept verbatim.
+_PROMPT_TOKEN_RE = re.compile(
+    r"\{\{([A-Za-z][A-Za-z0-9_]*)\}\}|\{([A-Za-z][A-Za-z0-9_]*)\}")
+
+
+def _lookup_persona_name(character_id: str) -> str:
+    """Display name of the persona with this ``character_id`` (``""`` if unknown).
+
+    The core mirrors only ``character_id`` / ``system_prompt`` into
+    ``config.json``; the display name lives in the persona store.
+    """
+    if not character_id:
+        return ""
+    try:
+        from src.personas import find_persona
+        persona = find_persona(character_id)
+        return str((persona or {}).get("name") or "").strip()
+    except Exception:
+        return ""
+
+
+def render_decision_prompt(template: str, context: Dict[str, str]) -> str:
+    """Replace known ``{placeholder}`` tokens; unknown ones and tokens whose
+    value is empty are kept as written so a misconfigured prompt is visible
+    in the debug log instead of silently collapsing to nothing."""
+    if not template or "{" not in template:
+        return template or ""
+
+    def _sub(match: "re.Match[str]") -> str:
+        name = match.group(1) or match.group(2)
+        value = context.get(name)
+        return value if value else match.group(0)
+
+    return _PROMPT_TOKEN_RE.sub(_sub, template)
 # QQ message ids are signed (NapCat emits plenty of negative ids), so accept a
 # leading ``-`` here. Requiring plain ``isdigit()`` silently dropped those
 # quotes at send time.
@@ -100,10 +158,18 @@ class ReplyDecider:
         "只能在 direction 里建议该用哪个工具做什么。")
     )
 
-    def __init__(self, client: SummaryModelClient, cfg: Dict[str, Any], persona: str = ""):
+    def __init__(self, client: SummaryModelClient, cfg: Dict[str, Any], persona: str = "",
+                 character_id: str = "", character_name: str = "", bot_name: str = ""):
         self.client = client
         self.cfg = cfg or {}
         self.persona = persona or ""
+        # Identity facts for ``{character_id}`` / ``{character_name}`` /
+        # ``{bot_name}`` in the decision prompt. ``character_name`` is the
+        # persona's display name; ``bot_name`` the name the bot actually goes
+        # by in this chat (a profile may rename it).
+        self.character_id = str(character_id or "").strip()
+        self.character_name = str(character_name or "").strip() or self.character_id
+        self.bot_name = str(bot_name or "").strip()
         params = self.cfg.get("params") or {}
         self.temperature = float(params.get("temperature", 0.3) or 0.3)
         self.max_tokens = int(params.get("max_tokens", 1024) or 1024)
@@ -145,12 +211,40 @@ class ReplyDecider:
             "输出格式（必须严格遵守：只输出一个 JSON 对象，不要输出任何解释或多余文字）：")
         return header + "\n" + template
 
+    def placeholder_context(self) -> Dict[str, str]:
+        """Current values for every ``{placeholder}`` the decision prompt may use.
+
+        Rebuilt on each call so the clock tokens (``{time}``, ``{date}`` ...)
+        are always current - the same policy ``src.chat`` applies to the
+        persona prompt. Upper-case keys come from the core renderer; the
+        lower-case ones in :data:`DECISION_PLACEHOLDERS` are this module's own.
+        """
+        model = str(getattr(self.client, "model", "") or "")
+        context = dict(_build_placeholder_context(
+            character_id=self.character_id,
+            bot_name=self.bot_name or self.character_name,
+            model=model,
+        ))
+        context["character_id"] = self.character_id
+        context["character_name"] = self.character_name
+        context["bot_name"] = self.bot_name or self.character_name
+        context["model"] = model
+        for name in ("date", "time", "datetime", "weekday", "timezone"):
+            context[name] = context.get(name.upper(), "")
+        return context
+
+    def _render(self, text: str) -> str:
+        return render_decision_prompt(text, self.placeholder_context())
+
     def decide(self, records: List[Dict[str, Any]], pending: List[Dict[str, Any]],
                chat_label: str = "", note: str = "",
                tool_catalog: str = "") -> Optional[ReplyDecision]:
-        system = self.system_prompt
+        system = self._render(self.system_prompt)
         if self.persona:
-            system += _i18n_t("qq_adapter_8510a0a47d", "\n\n【角色设定】\n") + self.persona
+            # The persona is rendered with the same context so the decider
+            # sees the character the way the main model does (``{TIME}`` etc.
+            # resolved) rather than the raw template.
+            system += _i18n_t("qq_adapter_8510a0a47d", "\n\n【角色设定】\n") + self._render(self.persona)
         catalog = (tool_catalog or "").strip()
         if catalog and self.tool_catalog_cfg.get("enabled"):
             system += "\n\n" + catalog
@@ -352,8 +446,15 @@ class ReplyDecider:
         return "\n".join(lines)
 
 
-def build_decider(cfg: Dict[str, Any], app_config: Any, persona: str = "") -> Optional[ReplyDecider]:
-    """Create a ReplyDecider from the qq config, falling back to the main model."""
+def build_decider(cfg: Dict[str, Any], app_config: Any, persona: str = "",
+                  character_id: str = "", character_name: str = "",
+                  bot_name: str = "") -> Optional[ReplyDecider]:
+    """Create a ReplyDecider from the qq config, falling back to the main model.
+
+    ``character_id`` / ``character_name`` / ``bot_name`` feed the
+    ``{character_id}`` / ``{character_name}`` / ``{bot_name}`` placeholders;
+    when omitted they fall back to the globally configured persona.
+    """
     if not cfg or not cfg.get("enabled"):
         return None
 
@@ -389,4 +490,10 @@ def build_decider(cfg: Dict[str, Any], app_config: Any, persona: str = "") -> Op
             pass
     if not persona and app_config is not None:
         persona = getattr(app_config.main_model, "system_prompt", "") or ""
-    return ReplyDecider(client, cfg, persona=persona)
+    if not character_id and app_config is not None:
+        character_id = getattr(app_config.main_model, "character_id", "") or ""
+    character_id = str(character_id or "").strip()
+    if not character_name:
+        character_name = _lookup_persona_name(character_id)
+    return ReplyDecider(client, cfg, persona=persona, character_id=character_id,
+                        character_name=character_name, bot_name=bot_name)

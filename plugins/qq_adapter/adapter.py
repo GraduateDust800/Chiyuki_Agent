@@ -124,6 +124,8 @@ QQ_TOOL_NAMES = [
     "qq_send_message",
     "qq_send_image",
     "qq_send_file",
+    "qq_send_video",
+    "qq_send_music",
     "qq_send_emoji",
     "qq_poke",
     "qq_recall_message",
@@ -328,7 +330,7 @@ class QQAdapter:
                  i18n: Any = None, decider: Any = None, persona: str = "",
                  vision: Any = None, main_supports_vision: bool = False,
                  segmenter: Any = None, hook_manager: Any = None,
-                 app_config: Any = None):
+                 app_config: Any = None, character_id: str = ""):
         # Every helper in this package resolves translations lazily through the
         # module-level language; keep it in sync even when the adapter is
         # constructed directly (tests, tooling) rather than by the plugin.
@@ -343,6 +345,8 @@ class QQAdapter:
         # (they may point at a different model than the global decision config).
         self._app_config = app_config
         self._base_persona = persona or ""
+        # Global persona id; a profile persona may override it per chat.
+        self._base_character_id = str(character_id or "").strip()
         self._decision_cfg = config.get("decision", {}) or {}
         # profile id -> (signature, ReplyDecider|None); rebuilt when the
         # profile's planner override or the global decision config changes.
@@ -361,10 +365,16 @@ class QQAdapter:
         # Original image ref -> local path in the shared uploads dir, so each
         # inbound image is downloaded/persisted at most once per adapter.
         self._image_files: Dict[str, str] = {}
+        # Generic attachment refs (including videos) share the same cache.
+        self._attachment_files: Dict[str, str] = {}
         # 语音转写缓存：原始 record ref -> 文本（由 voice_recognition 插件提供）。
         self._voice_text: Dict[str, str] = {}
         # record ref -> 已解析出的可下载地址，避免重复调用 get_record。
         self._record_files: Dict[str, str] = {}
+        # 原始语音/视频引用 -> 本机缓存的绝对路径。供 qq:media、语音识别和
+        # 后续多模态插件使用；不能把 OneBot 容器内的 path 当成这个路径。
+        self._av_local_files: Dict[str, str] = {}
+        self._voice_file_cache: Dict[str, str] = {}
 
         conn_cfg = config.get("connection", {})
         self._config_conn = dict(conn_cfg)
@@ -2626,6 +2636,10 @@ class QQAdapter:
         profile, planner = self._profile_planner(key)
         profile_persona = (getattr(profile, "persona", None) or {}) if profile is not None else {}
         persona = profile_persona.get("system_prompt") or self._base_persona
+        character_id = str(profile_persona.get("character_id") or "").strip() or self._base_character_id
+        # The name the bot goes by in *this* chat (profile ``bot_name`` wins
+        # over the global nickname) feeds the ``{bot_name}`` placeholder.
+        bot_name = self._bot_display_name(key)
 
         override: Dict[str, Any] = {}
         for name in ("enabled", "history_size", "system_prompt", "allow_at",
@@ -2637,16 +2651,20 @@ class QQAdapter:
             for name in ("api_key", "base_url", "model", "params", "timeout"):
                 if name in model_override:
                     override[name] = model_override[name]
-        if not override and persona == self._base_persona:
+        if (not override and persona == self._base_persona
+                and character_id == self._base_character_id
+                and bot_name == self._bot_display_name()):
             return self.decider
 
         merged = deep_merge(self._decision_cfg, override)
-        signature = json.dumps([merged, persona], sort_keys=True, ensure_ascii=False)
+        signature = json.dumps([merged, persona, character_id, bot_name],
+                               sort_keys=True, ensure_ascii=False)
         cache_key = str(getattr(profile, "id", "") or key)
         cached = self._decider_cache.get(cache_key)
         if cached is not None and cached[0] == signature:
             return cached[1]
-        decider = build_decider(merged, self._app_config, persona=persona)
+        decider = build_decider(merged, self._app_config, persona=persona,
+                                character_id=character_id, bot_name=bot_name)
         self._decider_cache[cache_key] = (signature, decider)
         return decider
 
@@ -3233,10 +3251,14 @@ class QQAdapter:
                 continue
             self._dbg(_i18n_t("qq_adapter_ee83fe5289", "语音 %r -> %s (%.0fs)，请求转写"),
                       cache_key, ref, float(record.get("seconds") or 0))
+            local_path = str(record.get("local_path") or "").strip()
+            if local_path and os.path.isfile(local_path):
+                ref = local_path
             payload = {
                 "platform": "qq",
                 "chat_key": key,
                 "ref": ref,
+                "local_path": local_path if os.path.isfile(local_path) else "",
                 "seconds": record.get("seconds"),
                 "user_id": pending[-1].user_id,
                 "group_id": pending[-1].group_id,
@@ -3450,14 +3472,16 @@ class QQAdapter:
         self._dbg(_i18n_t("qq_adapter_99793ebe2b", "图片/表情 %s 描述: %s"), str(ref)[:80], desc or _i18n_t("qq_adapter_6238bf9ad5", "（无）"))
 
     def _persist_image(self, ref: str, name: str = "") -> Optional[str]:
-        """Download/copy an inbound image ref into the shared uploads dir.
+        """Download/copy an inbound attachment into the shared uploads dir.
 
-        Cached by original reference so a given image is fetched only once, and
-        shared with the native path so a vision-capable model can read the same
-        local file.
+        Despite the historical method name this also handles files and videos.
+        Cache by original reference so eager raw-segment persistence and the
+        later AV metadata pass never download the same large video twice.
         """
         with self._lock:
             cached = self._image_files.get(ref)
+            if not cached:
+                cached = getattr(self, "_attachment_files", {}).get(ref)
         if cached:
             return cached
         path = attachments.save_ref(ref, name)
@@ -3465,7 +3489,10 @@ class QQAdapter:
             return None
         with self._lock:
             self._image_files.setdefault(ref, str(path))
-            return self._image_files[ref]
+            if not hasattr(self, "_attachment_files"):
+                self._attachment_files = {}
+            self._attachment_files.setdefault(ref, str(path))
+            return self._attachment_files[ref]
 
     def _annotate(self, text: str,
                   seq: Optional[List[Dict[str, Any]]] = None) -> str:
@@ -3572,6 +3599,23 @@ class QQAdapter:
     def _message_text_for_model(self, msg: InboundMessage) -> str:
         base = self._annotate(msg.parsed.text, msg.parsed.media_seq) \
             or tr("qq_media_non_text", "[非文本消息]")
+        # Native audio/video model inputs are not wired into the generic chat
+        # pipeline yet. Until then, expose only verified local absolute paths
+        # so a media tool/plugin can open the exact file. Never print a remote
+        # OneBot container path as though it existed on this machine.
+        locations: List[str] = []
+        for kind, items in (("语音", getattr(msg.parsed, "records", []) or []),
+                            ("视频", getattr(msg.parsed, "videos", []) or [])):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                local = str(item.get("local_path") or "").strip()
+                if local and os.path.isfile(local):
+                    name = str(item.get("name") or Path(local).name)
+                    locations.append(f"{kind} {name} → {local}")
+        if locations:
+            base += _i18n_t("qq_adapter_c3df19c932",
+                            "\n（本地媒体文件：{0}）", ("；".join(locations)))
         quoted = self._render_quoted(msg.quoted)
         if quoted:
             who = msg.quoted.sender if msg.quoted and msg.quoted.sender else _i18n_t("qq_adapter_51c29d677d", "对方")
@@ -4762,6 +4806,149 @@ class QQAdapter:
         log.error(_i18n_t("qq_adapter_c08d0a53c3", "文件发送失败: {0}", (last_exc)))
         return False
 
+    def send_video(self, chat: ChatContext, video: str, name: Optional[str] = None) -> bool:
+        """Send one video to a QQ chat (public API for other plugins).
+
+        Mirrors :meth:`send_image`: local files are inlined as base64 when the
+        OneBot host is remote, and a ``video`` segment is used so NapCat /
+        LLOneBot / Lagrange render it as a real video bubble.
+        """
+        raw = str(video or "").strip()
+        if not raw:
+            return False
+        if chat.message_type == "group" and self._is_muted(chat.group_id):
+            return False
+        display = str(name or "").strip() or _basename(raw)
+        last_exc: Optional[Exception] = None
+        for ref in self._iter_media_refs(raw):
+            try:
+                self._dispatch_segments(
+                    chat, [{"type": "video", "data": {"file": ref, "name": display}}])
+                return True
+            except Exception as exc:
+                last_exc = exc
+        log.error(_i18n_t("qq_adapter_9ff135782c", "视频发送失败: {0}", (last_exc)))
+        return False
+
+    def send_voice(self, chat: ChatContext, voice: str, name: Optional[str] = None) -> bool:
+        """Send one voice / 语音 message (public API for other plugins)."""
+        raw = str(voice or "").strip()
+        if not raw:
+            return False
+        if chat.message_type == "group" and self._is_muted(chat.group_id):
+            return False
+        last_exc: Optional[Exception] = None
+        for ref in self._iter_media_refs(raw):
+            try:
+                self._dispatch_segments(
+                    chat, [{"type": "record", "data": {"file": ref}}])
+                return True
+            except Exception as exc:
+                last_exc = exc
+        log.error(_i18n_t("qq_adapter_91a67e0075", "语音发送失败: {0}", (last_exc)))
+        return False
+
+    def send_json(self, chat: ChatContext, data: Any) -> bool:
+        """Send a JSON card / 卡片消息 (public API for other plugins).
+
+        ``data`` may be a dict (serialized here) or an already-serialized JSON
+        string, e.g. a ``com.tencent.structmsg`` share card.
+        """
+        if isinstance(data, dict):
+            payload = json.dumps(data, ensure_ascii=False)
+        else:
+            payload = str(data or "").strip()
+        if not payload:
+            return False
+        try:
+            return self._dispatch_segments(
+                chat, [{"type": "json", "data": {"data": payload}}])
+        except Exception as exc:
+            log.error(_i18n_t("qq_adapter_40097cd7dd", "卡片消息发送失败: {0}", (exc)))
+            return False
+
+    def send_music(self, chat: ChatContext, music_type: str, title: str,
+                   artist: str = "", jump_url: str = "", music_url: str = "",
+                   pic: str = "") -> bool:
+        """Send a music card (public API for other plugins).
+
+        ``music_type`` ``custom`` builds the card from ``title`` / ``artist`` /
+        ``jump_url`` / ``music_url`` / ``pic``; the platform shortcuts
+        ``qq`` / ``163`` / ``xm`` only need ``title`` (song id or keyword).
+        """
+        seg_type = str(music_type or "custom").strip().lower() or "custom"
+        data: Dict[str, Any] = {"type": seg_type}
+        if seg_type == "custom":
+            if not str(title or "").strip() or not str(jump_url or "").strip():
+                log.warning("send_music: custom 音乐卡片需要 title 与 jump_url")
+                return False
+            data.update({
+                "title": str(title),
+                "artist": str(artist or ""),
+                "jump_url": str(jump_url),
+                "music_url": str(music_url or ""),
+                "pic": str(pic or ""),
+            })
+        else:
+            data["id"] = str(title or "")
+        try:
+            return self._dispatch_segments(chat, [{"type": "music", "data": data}])
+        except Exception as exc:
+            log.error(_i18n_t("qq_adapter_dd274d839d", "音乐卡片发送失败: {0}", (exc)))
+            return False
+
+    def send_share(self, chat: ChatContext, url: str, title: str,
+                   content: str = "", image: str = "") -> bool:
+        """Send a link-share card (public API for other plugins)."""
+        url = str(url or "").strip()
+        title = str(title or "").strip()
+        if not url or not title:
+            log.warning("send_share: 需要 url 与 title")
+            return False
+        data: Dict[str, Any] = {"url": url, "title": title}
+        if str(content or "").strip():
+            data["content"] = str(content)
+        if str(image or "").strip():
+            data["image"] = str(image)
+        try:
+            return self._dispatch_segments(chat, [{"type": "share", "data": data}])
+        except Exception as exc:
+            log.error(_i18n_t("qq_adapter_b6c84dc2a9", "链接分享发送失败: {0}", (exc)))
+            return False
+
+    def send_location(self, chat: ChatContext, lat: str, lon: str,
+                      title: str = "", address: str = "") -> bool:
+        """Send a location card (public API for other plugins)."""
+        data: Dict[str, Any] = {
+            "lat": str(lat or ""), "lon": str(lon or ""),
+            "title": str(title or ""), "address": str(address or ""),
+        }
+        try:
+            return self._dispatch_segments(chat, [{"type": "location", "data": data}])
+        except Exception as exc:
+            log.error(_i18n_t("qq_adapter_b215031157", "位置消息发送失败: {0}", (exc)))
+            return False
+
+    def send_contact(self, chat: ChatContext, contact_type: str, contact_id: str) -> bool:
+        """Send a friend/group contact card (public API for other plugins).
+
+        ``contact_type`` is ``qq`` (好友名片) or ``group`` (群名片).
+        """
+        seg_type = str(contact_type or "qq").strip().lower()
+        if seg_type not in ("qq", "group"):
+            log.warning("send_contact: contact_type 仅支持 qq / group")
+            return False
+        data: Dict[str, Any] = {"type": seg_type}
+        if seg_type == "group":
+            data["group_id"] = _as_id(contact_id)
+        else:
+            data["qq"] = _as_id(contact_id)
+        try:
+            return self._dispatch_segments(chat, [{"type": "contact", "data": data}])
+        except Exception as exc:
+            log.error(_i18n_t("qq_adapter_5c0b4ea98c", "名片发送失败: {0}", (exc)))
+            return False
+
     @staticmethod
     def current_chat() -> Optional[ChatContext]:
         """The QQ chat handled by the current agent turn, if any.
@@ -4781,7 +4968,8 @@ class QQAdapter:
         emojis = list(parsed.emojis)
         files = [dict(f) for f in parsed.files]
         records = [dict(r) for r in getattr(parsed, "records", [])]
-        if not (images or emojis or files or records):
+        videos = [dict(v) for v in getattr(parsed, "videos", [])]
+        if not (images or emojis or files or records or videos):
             return
         payload: Dict[str, Any] = {
             "platform": "qq",
@@ -4797,6 +4985,13 @@ class QQAdapter:
             "emojis": emojis,
             "files": files,
             "records": records,
+            "videos": videos,
+            # 统一入口，方便多模态插件不必理解 OneBot 的字段差异。
+            # local_path 只有在本机缓存成功后才有值；source 保留可下载来源。
+            "media": ([dict(item, kind="audio", source=self._media_source(item))
+                       for item in records] +
+                      [dict(item, kind="video", source=self._media_source(item))
+                       for item in videos]),
             "faces": list(parsed.face_ids),
             # Market-face metadata (emoji_id / package / key) when the
             # implementation reports it; observers may use it to re-send the
@@ -4809,6 +5004,38 @@ class QQAdapter:
             pass
 
     # ---------------------------------------------------------- media cache
+
+    @staticmethod
+    def _media_source(item: Dict[str, Any]) -> str:
+        """Best currently known readable source for an audio/video item.
+
+        A verified local cache wins. Otherwise retain the original URL/path/id;
+        consumers can tell whether it is really local by checking local_path.
+        """
+        local = str(item.get("local_path") or "").strip()
+        if local and os.path.isfile(local):
+            return local
+        for key in ("url", "path", "ref", "file", "file_id", "id"):
+            value = str(item.get(key) or "").strip()
+            if value:
+                return value
+        return ""
+
+    def _cache_av_path(self, item: Dict[str, Any], path: Any) -> str:
+        """Record an absolute, existing local media path on *item*."""
+        try:
+            local = str(Path(path).expanduser().resolve())
+        except (OSError, TypeError, ValueError):
+            return ""
+        if not os.path.isfile(local):
+            return ""
+        item["local_path"] = local
+        with self._lock:
+            for key in ("ref", "url", "path", "file", "file_id", "id"):
+                ref = str(item.get(key) or "").strip()
+                if ref:
+                    self._av_local_files[ref] = local
+        return local
 
     def _schedule_media_persist(self, key: str, mid: str,
                                 segments: List[Dict[str, Any]],
@@ -4890,6 +5117,10 @@ class QQAdapter:
             name = Path(saved).name
             for _path, item in items:
                 target = item.get("data") if isinstance(item.get("data"), dict) else item
+                if item.get("type") in ("record", "video"):
+                    local = self._cache_av_path(item, saved)
+                    if local:
+                        item["local_path"] = local
                 if target is not item:
                     # Raw OneBot segments are only downloaded here. Patching
                     # their ``file`` would replace the URL used as the stable
@@ -4900,7 +5131,12 @@ class QQAdapter:
         await asyncio.gather(*(_save(ref, items) for ref, items in groups.items()))
 
     async def _persist_message_media(self, msg: InboundMessage) -> None:
-        """Cache newly fetched quote/forward media alongside the main message."""
+        """Cache message media and expose verified absolute AV paths.
+
+        This runs before ``qq:media`` is emitted. A multimodal observer can
+        therefore open ``records[*].local_path`` / ``videos[*].local_path``
+        directly instead of racing a later panel-only download.
+        """
         await self._persist_media_segments(msg.parsed.segments)
         records = getattr(msg.parsed, "records", None) or []
         voice_items = [dict(r, type="record") for r in records if isinstance(r, dict)]
@@ -4919,11 +5155,143 @@ class QQAdapter:
                 original = by_ref.get(ref)
                 if original is not None and original.get("file"):
                     data["file"] = original["file"]
+        await self._persist_av_metadata(
+            msg.parsed, group_id=msg.group_id, message_type=msg.message_type)
+        # Raw OneBot segments are deliberately not given a ``file`` field by
+        # the generic downloader (it is the stable ref on the next parse).
+        # Propagate the verified cache separately for rich panel segments.
+        for kind, items in (("record", records),
+                            ("video", getattr(msg.parsed, "videos", []) or [])):
+            by_ref: Dict[str, Dict[str, Any]] = {}
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                for key in ("ref", "url", "path", "file", "file_id", "id"):
+                    ref = str(item.get(key) or "").strip()
+                    if ref:
+                        by_ref.setdefault(ref, item)
+            for segment in msg.parsed.segments:
+                if str(segment.get("type") or "") not in (
+                        ("record", "voice") if kind == "record" else ("video",)):
+                    continue
+                data = segment.get("data") or {}
+                original = None
+                for key in ("url", "path", "file", "file_id", "id"):
+                    original = by_ref.get(str(data.get(key) or "").strip())
+                    if original is not None:
+                        break
+                if original is None:
+                    continue
+                if original.get("local_path"):
+                    data["local_path"] = original["local_path"]
+                if kind == "record" and original.get("file"):
+                    data["file"] = original["file"]
         if msg.quoted is not None:
             await self._persist_media_segments(
                 [{"type": "image", "ref": ref} for ref in msg.quoted.images])
         if msg.forward_cards:
             await self._persist_media_segments(msg.forward_cards)
+
+    async def _persist_av_metadata(self, parsed: ParsedMessage,
+                                   group_id: str = "",
+                                   message_type: str = "") -> None:
+        """Download top-level voice/video refs and fill ``local_path``.
+
+        ``attachments.save_ref`` supports HTTP(S), file URIs, data URIs and
+        local paths. Bare OneBot ids are resolved through get_file / group or
+        private file URL actions when the implementation supports them.
+        """
+        loop = asyncio.get_running_loop()
+        for kind, items in (("record", getattr(parsed, "records", []) or []),
+                            ("video", getattr(parsed, "videos", []) or [])):
+            if kind == "record" and not hasattr(self, "_voice_file_cache"):
+                self._voice_file_cache = {}
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                existing = str(item.get("local_path") or "").strip()
+                if existing and os.path.isfile(existing):
+                    continue
+                source = ""
+                with self._lock:
+                    for key in ("ref", "url", "path", "file", "file_id", "id"):
+                        ref = str(item.get(key) or "").strip()
+                        cached = self._av_local_files.get(ref, "")
+                        if cached and os.path.isfile(cached):
+                            source = cached
+                            break
+                if source:
+                    self._cache_av_path(item, source)
+                    continue
+                for key in ("url", "path", "ref"):
+                    candidate = str(item.get(key) or "").strip()
+                    if candidate and self._is_fetchable_record_ref(candidate):
+                        source = candidate
+                        break
+                if not source:
+                    try:
+                        source = await self._resolve_av_source(
+                            item, group_id=group_id, message_type=message_type)
+                    except Exception as exc:
+                        self._dbg("解析入站媒体下载地址失败: %s", exc)
+                        source = ""
+                if not source:
+                    continue
+                try:
+                    if kind == "record":
+                        saved = await loop.run_in_executor(
+                            None, self._save_voice_file, source,
+                            str(item.get("ref") or ""), item.get("seconds"))
+                    else:
+                        saved = await loop.run_in_executor(
+                            None, self._persist_image, source,
+                            str(item.get("name") or ""))
+                except Exception as exc:
+                    self._dbg("缓存入站%s失败: %s",
+                              "语音" if kind == "record" else "视频", exc)
+                    saved = None
+                if saved:
+                    local = self._cache_av_path(item, saved)
+                    if local:
+                        # ``file`` remains a basename for the panel; the full
+                        # path is deliberately kept separately in local_path.
+                        item["file"] = Path(local).name
+
+    async def _resolve_av_source(self, item: Dict[str, Any], group_id: str = "",
+                                 message_type: str = "") -> str:
+        """Resolve a bare OneBot audio/video id to a readable URL or path."""
+        candidates: List[str] = []
+        for key in ("file_id", "file", "id", "ref"):
+            value = str(item.get(key) or "").strip()
+            if value and value not in candidates:
+                candidates.append(value)
+        actions: List[tuple] = []
+        for value in candidates:
+            actions.extend((("get_file", {"file_id": value}),
+                            ("get_file", {"file": value})))
+        if group_id:
+            gid: Any = int(group_id) if str(group_id).isdigit() else group_id
+            for value in candidates:
+                actions.append(("get_group_file_url",
+                                {"group_id": gid, "file_id": value}))
+        elif message_type == "private":
+            for value in candidates:
+                actions.append(("get_private_file_url", {"file_id": value}))
+        for action, params in actions:
+            try:
+                resp = await self._onebot.call_action_async(action, params)
+            except Exception:
+                continue
+            data = resp.get("data") if isinstance(resp, dict) else None
+            if isinstance(data, str):
+                data = {"url": data}
+            if not isinstance(data, dict):
+                continue
+            for key in ("url", "file", "path"):
+                value = str(data.get(key) or "").strip()
+                if value and self._is_fetchable_record_ref(value):
+                    return value
+        return ""
 
     @staticmethod
     def _walk_media_segments(
@@ -5016,6 +5384,11 @@ class QQAdapter:
             path = None
         if path is not None:
             fields: Dict[str, Any] = {"file": Path(path).name}
+            record = record_by_ref.get(ref)
+            local = self._cache_av_path(record if record is not None else item, path)
+            if local:
+                fields["local_path"] = local
+                item["local_path"] = local
             # Some OneBot implementations omit the duration (LLOneBot sends 0),
             # which leaves the panel bubble without a length. Now that the audio
             # is decoded locally we can measure it.
@@ -5049,6 +5422,10 @@ class QQAdapter:
         ``voice_recognition`` plugin is available its decoder is reused to turn
         the audio into WAV first. Returns the local path (or None on failure).
         """
+        with self._lock:
+            cached = getattr(self, "_voice_file_cache", {}).get(source, "")
+        if cached and os.path.isfile(cached):
+            return Path(cached)
         data: Optional[bytes] = None
         filename = ""
         try:
@@ -5075,6 +5452,10 @@ class QQAdapter:
             target.write_bytes(data)
         except Exception:
             return None
+        with self._lock:
+            if not hasattr(self, "_voice_file_cache"):
+                self._voice_file_cache = {}
+            self._voice_file_cache[source] = str(target)
         return target
 
     @staticmethod
@@ -5663,6 +6044,22 @@ class QQAdapter:
             return tr("qq_tool_emoji_sent", "已发送表情") if ok \
                 else tr("qq_tool_emoji_failed", "表情发送失败")
 
+        def qq_send_video(video: str, name: str = "") -> str:
+            ctx = _need()
+            ok = self.send_video(ctx, str(video), str(name or "") or None)
+            return tr("qq_tool_video_sent", "已发送视频") if ok \
+                else tr("qq_tool_video_failed", "视频发送失败")
+
+        def qq_send_music(music_type: str, title: str, artist: str = "",
+                          jump_url: str = "", music_url: str = "",
+                          pic: str = "") -> str:
+            ctx = _need()
+            ok = self.send_music(ctx, str(music_type or "custom"), str(title or ""),
+                                 artist=str(artist or ""), jump_url=str(jump_url or ""),
+                                 music_url=str(music_url or ""), pic=str(pic or ""))
+            return tr("qq_tool_music_sent", "已发送音乐卡片") if ok \
+                else tr("qq_tool_music_failed", "音乐卡片发送失败")
+
         def qq_poke(user_id: str) -> str:
             ctx = _need()
             try:
@@ -5853,6 +6250,35 @@ class QQAdapter:
                 "name": {"type": "string", "description": _i18n_t("qq_adapter_1077d8ea2b", "文件显示名（可选）")},
             }, "required": ["file"]},
             handler=qq_send_file,
+        ))
+        add(ToolDef(
+            name="qq_send_video",
+            description=tr(
+                "qq_tool_desc_send_video",
+                "在当前 QQ 会话中发送一个视频。video 可以是网络 URL、本地文件绝对路径或 "
+                "file:// URI；本地文件在机器人跨机器部署时会自动转 base64 发送。"),
+            parameters={"type": "object", "properties": {
+                "video": {"type": "string", "description": _i18n_t("qq_adapter_2c4380136b", "视频 URL 或本地路径")},
+                "name": {"type": "string", "description": _i18n_t("qq_adapter_e630e4727d", "视频显示名（可选）")},
+            }, "required": ["video"]},
+            handler=qq_send_video,
+        ))
+        add(ToolDef(
+            name="qq_send_music",
+            description=tr(
+                "qq_tool_desc_send_music",
+                "在当前 QQ 会话中发送一张音乐卡片。music_type 为 custom 时需要 title 与 "
+                "jump_url（跳转链接），可选 artist / music_url / pic；为 qq / 163 / xm 时 "
+                "title 填歌曲 ID，其余参数忽略。"),
+            parameters={"type": "object", "properties": {
+                "music_type": {"type": "string", "description": _i18n_t("qq_adapter_36759fb2f9", "音乐来源：custom / qq / 163 / xm")},
+                "title": {"type": "string", "description": _i18n_t("qq_adapter_4bcb783dc0", "歌曲名（custom）或歌曲 ID（平台卡片）")},
+                "artist": {"type": "string", "description": _i18n_t("qq_adapter_51ec0d3b67", "歌手名（可选）")},
+                "jump_url": {"type": "string", "description": _i18n_t("qq_adapter_73809267a5", "点击卡片跳转的链接（custom 必填）")},
+                "music_url": {"type": "string", "description": _i18n_t("qq_adapter_7c7667f8d4", "音频直链（可选）")},
+                "pic": {"type": "string", "description": _i18n_t("qq_adapter_ce3e337656", "封面图 URL（可选）")},
+            }, "required": ["music_type", "title"]},
+            handler=qq_send_music,
         ))
         add(ToolDef(
             name="qq_send_emoji",

@@ -238,6 +238,91 @@ function openImage(src) {
         </span>
       </template>
 
+      <!-- video -->
+      <template v-else-if="seg.type === 'video'">
+        <video
+          v-if="mediaSrc(seg)"
+          class="video"
+          controls
+          preload="none"
+          :src="mediaSrc(seg)"
+        ></video>
+        <span v-else class="chip media-chip">
+          <span class="media-chip-label">视频</span>
+          <span v-if="seg.name" class="media-chip-desc">{{ seg.name }}</span>
+          <span v-if="seg.seconds" class="media-chip-desc">{{ seg.seconds }}″</span>
+        </span>
+      </template>
+
+      <!-- json / xml card -->
+      <template v-else-if="seg.type === 'card'">
+        <span class="chip media-chip">
+          <span class="media-chip-label">{{ seg.card_type === 'xml' ? 'XML卡片' : '卡片' }}</span>
+          <span v-if="seg.text" class="media-chip-desc">{{ seg.text }}</span>
+        </span>
+      </template>
+
+      <!-- link share -->
+      <template v-else-if="seg.type === 'share'">
+        <a
+          v-if="seg.url && /^https?:/i.test(String(seg.url))"
+          class="file-chip"
+          :href="seg.url"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span class="file-icon">🔗</span>
+          <span class="file-name">{{ seg.title || seg.url }}</span>
+        </a>
+        <span v-else class="chip media-chip">
+          <span class="media-chip-label">分享</span>
+          <span v-if="seg.title" class="media-chip-desc">{{ seg.title }}</span>
+        </span>
+      </template>
+
+      <!-- music card -->
+      <template v-else-if="seg.type === 'music'">
+        <a
+          v-if="seg.url && /^https?:/i.test(String(seg.url))"
+          class="file-chip"
+          :href="seg.url"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span class="file-icon">🎵</span>
+          <span class="file-name">{{ seg.title }}<template v-if="seg.artist"> - {{ seg.artist }}</template></span>
+        </a>
+        <span v-else class="chip media-chip">
+          <span class="media-chip-label">音乐</span>
+          <span v-if="seg.title" class="media-chip-desc">{{ seg.title }}<template v-if="seg.artist"> - {{ seg.artist }}</template></span>
+        </span>
+      </template>
+
+      <!-- location -->
+      <template v-else-if="seg.type === 'location'">
+        <span class="chip media-chip">
+          <span class="media-chip-label">位置</span>
+          <span v-if="seg.title || seg.address" class="media-chip-desc">{{
+            seg.title && seg.address && seg.address !== seg.title
+              ? `${seg.title}（${seg.address}）`
+              : (seg.title || seg.address)
+          }}</span>
+        </span>
+      </template>
+
+      <!-- contact card -->
+      <template v-else-if="seg.type === 'contact'">
+        <span class="chip media-chip">
+          <span class="media-chip-label">{{ seg.contact_type === 'group' ? '群名片' : '好友名片' }}</span>
+          <span v-if="seg.id" class="media-chip-desc">{{ seg.id }}</span>
+        </span>
+      </template>
+
+      <!-- markdown -->
+      <template v-else-if="seg.type === 'markdown'">
+        <span class="rich-text">{{ seg.text }}</span>
+      </template>
+
       <!-- merged chat record -->
       <details
         v-else-if="seg.type === 'forward'"

@@ -111,6 +111,46 @@ def media_file_named(name: str) -> str:
     return tr("qq_media_file_named", "[文件：{name}]", name=name)
 
 
+def media_video_named(name: str) -> str:
+    if not str(name or "").strip():
+        return media_placeholder("video")
+    return tr("qq_media_video_named", "[视频：{name}]", name=name)
+
+
+def media_card_named(text: str) -> str:
+    if not str(text or "").strip():
+        return media_placeholder("card")
+    return tr("qq_media_card_named", "[卡片：{text}]", text=text)
+
+
+def media_share_named(title: str) -> str:
+    if not str(title or "").strip():
+        return media_placeholder("share")
+    return tr("qq_media_share_named", "[分享：{title}]", title=title)
+
+
+def media_music_named(title: str, artist: str = "") -> str:
+    title = str(title or "").strip()
+    artist = str(artist or "").strip()
+    if not title and not artist:
+        return media_placeholder("music")
+    if title and artist:
+        return tr("qq_media_music_named", "[音乐：{title} - {artist}]",
+                  title=title, artist=artist)
+    return tr("qq_media_music_title_only", "[音乐：{title}]", title=title or artist)
+
+
+def media_location_named(title: str, address: str = "") -> str:
+    title = str(title or "").strip()
+    address = str(address or "").strip()
+    if title and address and address != title:
+        return tr("qq_media_location_full", "[位置：{title}（{address}）]",
+                  title=title, address=address)
+    if title or address:
+        return tr("qq_media_location_named", "[位置：{place}]", place=title or address)
+    return media_placeholder("location")
+
+
 def media_emoji_named(name: str) -> str:
     return tr("qq_media_emoji_named", "[表情包：{name}]", name=name)
 

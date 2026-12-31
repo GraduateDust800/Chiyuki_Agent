@@ -15,8 +15,10 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from .directives import ATOM_OPEN, INLINE_ATOM_RE, clean_atom_markers
-from .i18n import (media_dice, media_file_named, media_label,
-                   media_placeholder, tr)
+from .i18n import (media_card_named, media_dice, media_file_named,
+                   media_label, media_location_named, media_music_named,
+                   media_placeholder, media_share_named, media_video_named,
+                   tr)
 
 _CQ_PATTERN = re.compile(r"\[CQ:([a-zA-Z0-9_]+)((?:,[^\]]*)?)\]")
 
@@ -303,6 +305,72 @@ def is_forward_segment(seg: Any) -> bool:
     return False
 
 
+_XML_CDATA_RE = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.S)
+
+
+def _xml_tag_text(raw: str, tag: str) -> str:
+    """First ``<tag>…</tag>`` value of an XML card, CDATA unwrapped."""
+    match = re.search(rf"<{tag}(?:\s[^>]*)?>(.*?)</{tag}>", raw, re.S | re.I)
+    if not match:
+        return ""
+    value = _XML_CDATA_RE.sub(r"\1", match.group(1)).strip()
+    return value[:120]
+
+
+def json_card_text(raw: Any) -> str:
+    """Readable summary of a QQ JSON card (app message), MaiBot style.
+
+    QQ JSON cards come in many shapes — ``com.tencent.structmsg`` link
+    shares, ``com.tencent.music`` music cards, mini-program cards. MaiBot
+    reads ``prompt`` / ``text``; we additionally walk the common ``meta.*``
+    blocks so a card without a prompt still yields its title / desc / url.
+    The result feeds the ``[卡片：…]`` marker shown to the model.
+    """
+    if isinstance(raw, dict):
+        parsed = raw
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw.replace("&#44;", ","))
+        except Exception:
+            return ""
+    else:
+        return ""
+    if not isinstance(parsed, dict):
+        return ""
+    pieces: List[str] = []
+    for key in ("prompt", "text", "title", "desc"):
+        value = str(parsed.get(key) or "").strip()
+        if value and value not in pieces:
+            pieces.append(value)
+    meta = parsed.get("meta")
+    title = desc = url = ""
+    if isinstance(meta, dict):
+        for block in meta.values():
+            if not isinstance(block, dict):
+                continue
+            title = title or str(block.get("title") or "").strip()
+            desc = desc or str(block.get("desc") or block.get("subtitle") or "").strip()
+            url = url or str(block.get("jumpUrl") or block.get("url") or "").strip()
+    for value in (title, desc, url):
+        value = value.strip()
+        if value and value not in pieces:
+            pieces.append(value)
+    text = "；".join(pieces).strip()
+    return text[:200]
+
+
+def xml_card_text(raw: Any) -> str:
+    """Readable summary of a QQ XML card (legacy app message)."""
+    if not isinstance(raw, str) or not raw.strip():
+        return ""
+    pieces: List[str] = []
+    for tag in ("title", "sourceName", "summary", "desc", "url", "jumpUrl"):
+        value = _xml_tag_text(raw, tag)
+        if value and value not in pieces:
+            pieces.append(value)
+    return "；".join(pieces).strip()[:200]
+
+
 @dataclass
 class ParsedMessage:
     """Flattened view of an incoming OneBot message.
@@ -324,7 +392,14 @@ class ParsedMessage:
     mfaces: List[Dict[str, Any]] = field(default_factory=list)
     files: List[Dict[str, Any]] = field(default_factory=list)
     # 语音（record）段：{"ref": url/file, "seconds": int, "file": file_id}
+    # ``local_path`` 是适配器实际缓存到本机后的绝对路径；``path`` 则可能是
+    # NapCat/LLOneBot 所在容器里的路径，二者不能混用。
     records: List[Dict[str, Any]] = field(default_factory=list)
+    # 视频（video）段：{"ref", "name", "file_id", "size", "seconds",
+    # "url", "path", "local_path"}
+    videos: List[Dict[str, Any]] = field(default_factory=list)
+    # 结构化卡片（json / xml / share / music / location / contact / markdown）
+    cards: List[Dict[str, Any]] = field(default_factory=list)
     reply_id: Optional[str] = None
     face_ids: List[str] = field(default_factory=list)
     has_media: bool = False
@@ -547,9 +622,119 @@ def parse_message(raw_message: Any, self_id: Optional[str] = None,
                 "file_id": str(data.get("file_id") or ""),
                 "id": str(data.get("id") or ""),
                 "seconds": _as_size(seconds),
+                # Filled by the adapter after the media has really been saved
+                # on this machine. Never infer it from the OneBot-side path.
+                "local_path": "",
             })
             parsed.has_media = True
             text_parts.append(media_placeholder("voice"))
+        elif seg_type == "video":
+            ref = str(data.get("url") or data.get("path") or data.get("file")
+                      or data.get("file_id") or "")
+            name = str(data.get("file_name") or data.get("name")
+                       or data.get("file") or "").strip()
+            seconds = data.get("seconds")
+            if seconds is None:
+                seconds = data.get("duration")
+            parsed.videos.append({
+                "ref": ref,
+                "name": name,
+                "file_id": str(data.get("file_id") or data.get("file") or ""),
+                "size": _as_size(data.get("file_size") or data.get("size")),
+                "seconds": _as_size(seconds),
+                "url": str(data.get("url") or ""),
+                "path": str(data.get("path") or ""),
+                "local_path": "",
+            })
+            parsed.has_media = True
+            text_parts.append(media_video_named(name))
+        elif seg_type == "json":
+            if is_forward_segment(seg):
+                text_parts.append(media_placeholder("forward"))
+            else:
+                summary = json_card_text(data.get("data"))
+                parsed.cards.append({
+                    "kind": "json",
+                    "text": summary,
+                    "raw": str(data.get("data") or ""),
+                })
+                parsed.has_media = True
+                text_parts.append(media_card_named(summary))
+        elif seg_type == "xml":
+            summary = xml_card_text(data.get("data"))
+            parsed.cards.append({
+                "kind": "xml",
+                "text": summary,
+                "raw": str(data.get("data") or ""),
+            })
+            parsed.has_media = True
+            text_parts.append(media_card_named(summary))
+        elif seg_type == "share":
+            title = str(data.get("title") or "").strip()
+            parsed.cards.append({
+                "kind": "share",
+                "title": title,
+                "url": str(data.get("url") or "").strip(),
+                "content": str(data.get("content") or "").strip(),
+                "image": str(data.get("image") or "").strip(),
+            })
+            parsed.has_media = True
+            text_parts.append(media_share_named(title))
+        elif seg_type == "music":
+            title = str(data.get("title") or "").strip()
+            artist = str(data.get("artist") or data.get("singer") or "").strip()
+            parsed.cards.append({
+                "kind": "music",
+                "title": title,
+                "artist": artist,
+                "url": str(data.get("jump_url") or data.get("url") or "").strip(),
+                "music_url": str(data.get("music_url") or "").strip(),
+                "pic": str(data.get("pic") or data.get("image") or "").strip(),
+                "type": str(data.get("type") or "").strip(),
+            })
+            parsed.has_media = True
+            text_parts.append(media_music_named(title, artist))
+        elif seg_type == "location":
+            title = str(data.get("title") or "").strip()
+            address = str(data.get("address") or "").strip()
+            parsed.cards.append({
+                "kind": "location",
+                "title": title,
+                "address": address,
+                "lat": str(data.get("lat") or "").strip(),
+                "lon": str(data.get("lon") or "").strip(),
+            })
+            parsed.has_media = True
+            text_parts.append(media_location_named(title, address))
+        elif seg_type == "contact":
+            parsed.cards.append({
+                "kind": "contact",
+                "contact_type": str(data.get("type") or "").strip(),
+                "id": str(data.get("qq") or data.get("group_id")
+                          or data.get("id") or "").strip(),
+            })
+            parsed.has_media = True
+            text_parts.append(media_placeholder("contact"))
+        elif seg_type == "cardimage":
+            # 合并大图：按普通图片处理（ref 优先 url）。
+            ref = data.get("url") or data.get("file") or ""
+            if ref:
+                parsed.images.append(str(ref))
+            parsed.has_media = True
+            text_parts.append(media_placeholder("image"))
+        elif seg_type == "markdown":
+            content = str(data.get("content") or "").strip()
+            parsed.cards.append({"kind": "markdown", "text": content})
+            parsed.has_media = True
+            text_parts.append(content if content
+                              else media_placeholder("markdown"))
+        elif seg_type == "tts":
+            text = str(data.get("text") or "").strip()
+            parsed.has_media = True
+            text_parts.append(text if text else media_placeholder("voice"))
+        elif seg_type == "node":
+            # 单个转发节点单独到达时按合并转发占位处理。
+            text_parts.append(media_placeholder("forward"))
         else:
             if seg_type not in ("text",):
                 parsed.has_media = True
@@ -589,6 +774,12 @@ def annotation_sequence(parsed: ParsedMessage) -> List[Dict[str, Any]]:
             ref = str(data.get("url") or data.get("path") or data.get("file")
                       or data.get("file_id") or "")
             seq.append({"kind": "record", "ref": ref})
+        elif seg_type == "video":
+            ref = str(data.get("url") or data.get("path") or data.get("file")
+                      or data.get("file_id") or "")
+            seq.append({"kind": "video", "ref": ref,
+                        "name": str(data.get("file_name") or data.get("name")
+                                    or data.get("file") or "")})
     return seq
 
 
@@ -623,6 +814,10 @@ def build_rich_segments(parsed: ParsedMessage) -> List[Dict[str, Any]]:
     * ``{"type": "emoji", "ref": ..., "name": ...}`` — a sticker / 表情包
     * ``{"type": "face", "id": ...}`` — a QQ system face
     * ``{"type": "at", "qq": ...}`` / ``{"type": "reply", ...}`` / ``{"type": "file", ...}``
+    * ``{"type": "record", ...}`` / ``{"type": "video", ...}`` — voice / video
+    * ``{"type": "card", "card_type": "json"|"xml", "text": ...}`` — app card
+    * ``{"type": "share"|"music"|"location"|"contact", ...}`` — rich cards
+    * ``{"type": "markdown", "text": ...}`` — QQ official markdown
     * ``{"type": "forward", "id": ..., "nodes": [...]}`` — a merged chat record
 
     The QQ panel renders these directly; ``desc`` (转述 / 关键词) is backfilled
@@ -700,8 +895,81 @@ def build_rich_segments(parsed: ParsedMessage) -> List[Dict[str, Any]]:
             seconds = data.get("seconds")
             if seconds is None:
                 seconds = data.get("duration")
-            items.append({"type": "record", "ref": ref,
-                          "seconds": _as_size(seconds)})
+            item = {"type": "record", "ref": ref,
+                    "seconds": _as_size(seconds)}
+            if data.get("file"):
+                item["file"] = str(data.get("file"))
+            if data.get("local_path"):
+                item["local_path"] = str(data.get("local_path"))
+            items.append(item)
+        elif seg_type == "video":
+            ref = str(data.get("url") or data.get("path") or data.get("file")
+                      or data.get("file_id") or "")
+            seconds = data.get("seconds")
+            if seconds is None:
+                seconds = data.get("duration")
+            item = {
+                "type": "video",
+                "ref": ref,
+                "name": str(data.get("file_name") or data.get("name")
+                            or data.get("file") or ""),
+                "size": _as_size(data.get("file_size") or data.get("size")),
+                "seconds": _as_size(seconds),
+            }
+            if data.get("local_path"):
+                item["local_path"] = str(data.get("local_path"))
+            items.append(item)
+        elif seg_type == "json":
+            if not is_forward_segment(seg):
+                summary = json_card_text(data.get("data"))
+                items.append({"type": "card", "card_type": "json",
+                              "text": summary})
+        elif seg_type == "xml":
+            summary = xml_card_text(data.get("data"))
+            items.append({"type": "card", "card_type": "xml", "text": summary})
+        elif seg_type == "share":
+            items.append({
+                "type": "share",
+                "title": str(data.get("title") or "").strip(),
+                "url": str(data.get("url") or "").strip(),
+                "content": str(data.get("content") or "").strip(),
+            })
+        elif seg_type == "music":
+            items.append({
+                "type": "music",
+                "title": str(data.get("title") or "").strip(),
+                "artist": str(data.get("artist") or data.get("singer") or "").strip(),
+                "url": str(data.get("jump_url") or data.get("url") or "").strip(),
+            })
+        elif seg_type == "location":
+            items.append({
+                "type": "location",
+                "title": str(data.get("title") or "").strip(),
+                "address": str(data.get("address") or "").strip(),
+                "lat": str(data.get("lat") or "").strip(),
+                "lon": str(data.get("lon") or "").strip(),
+            })
+        elif seg_type == "contact":
+            items.append({
+                "type": "contact",
+                "contact_type": str(data.get("type") or "").strip(),
+                "id": str(data.get("qq") or data.get("group_id")
+                          or data.get("id") or "").strip(),
+            })
+        elif seg_type == "cardimage":
+            ref = data.get("url") or data.get("file") or ""
+            if ref:
+                items.append({"type": "image", "ref": str(ref)})
+        elif seg_type == "markdown":
+            content = str(data.get("content") or "").strip()
+            if content:
+                items.append({"type": "markdown", "text": content})
+        elif seg_type == "tts":
+            text = str(data.get("text") or "").strip()
+            if text:
+                items.append({"type": "text", "text": text})
+        elif seg_type == "node":
+            items.append({"type": "forward", "id": ""})
         else:
             placeholder = media_placeholder(seg_type)
             items.append({"type": "text", "text": placeholder})

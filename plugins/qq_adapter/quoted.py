@@ -28,11 +28,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
-from .i18n import (media_file_named, media_label, media_placeholder, tr)
+from .i18n import (media_card_named, media_file_named, media_label,
+                   media_location_named, media_music_named,
+                   media_placeholder, media_share_named, media_video_named,
+                   tr)
 from .segment import (build_rich_segments, forward_ref, is_forward_segment,
-                      is_sticker_image, mface_data, normalize_segments,
-                      parse_message, _extract_multimsg_resid,
-                      _extract_multimsg_text)
+                      is_sticker_image, json_card_text, mface_data,
+                      normalize_segments, parse_message, xml_card_text,
+                      _extract_multimsg_resid, _extract_multimsg_text)
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _FILES_DIR = _PROJECT_ROOT / "data" / "plugin_data" / "qq_adapter" / "files"
@@ -344,6 +347,10 @@ def _scan_segments(segments: List[Dict[str, Any]], collector: _Collector,
                 # model is told a chat record exists here instead of silently
                 # losing the whole node.
                 collector.inline.append(media_placeholder("forward"))
+        elif seg_type == "video":
+            name = str(data.get("file_name") or data.get("name")
+                       or data.get("file") or "").strip()
+            collector.inline.append(media_video_named(name))
         elif seg_type == "json":
             raw_json = data.get("data")
             resid = _extract_multimsg_resid(raw_json)
@@ -354,6 +361,25 @@ def _scan_segments(segments: List[Dict[str, Any]], collector: _Collector,
             if text:
                 collector.has_forward = True
                 collector.lines.append(text)
+            elif not resid:
+                # 普通 JSON 卡片（链接分享 / 音乐卡片等）：提取可读摘要，
+                # 不能像以前一样静默丢弃。
+                summary = json_card_text(raw_json)
+                collector.inline.append(media_card_named(summary))
+        elif seg_type == "xml":
+            collector.inline.append(
+                media_card_named(xml_card_text(data.get("data"))))
+        elif seg_type == "share":
+            collector.inline.append(
+                media_share_named(str(data.get("title") or "").strip()))
+        elif seg_type == "music":
+            collector.inline.append(media_music_named(
+                str(data.get("title") or "").strip(),
+                str(data.get("artist") or data.get("singer") or "").strip()))
+        elif seg_type == "location":
+            collector.inline.append(media_location_named(
+                str(data.get("title") or "").strip(),
+                str(data.get("address") or "").strip()))
         elif seg_type == "reply":
             collector.inline.append(media_placeholder("reply"))
         else:

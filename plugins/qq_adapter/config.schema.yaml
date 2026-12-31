@@ -1180,7 +1180,7 @@ config_ui:
           label: 决策系统提示词
           width: full
           rows: 8
-          help: 留空使用内置提示词（默认不@、不引用）。@ 目标与引用 id 仍会经过代码校验：只能 @ 本轮消息发送者，引用必须来自模型看到的历史。
+          help: 留空使用内置提示词（默认不@、不引用）。@ 目标与引用 id 仍会经过代码校验：只能 @ 本轮消息发送者，引用必须来自模型看到的历史。支持占位符（每次调用前自动替换）：{character_id} 人格ID、{character_name} 人格显示名、{bot_name} 机器人在本群的名字、{model} 决策模型、{date} {time} {weekday} 当前时间；核心大写写法 {CHARACTER_ID} {TIME} 等同样可用，未知的 {xxx} 原样保留。
         - key: decision.wait.enabled
           type: switch
           label: 允许 planner 先等待
