@@ -213,9 +213,12 @@ fields:
         type: array
         default:
           - normal
+          - smile
+          - sad
+          - surprised
         items:
           type: string
-        description: 预生成的表情
+        description: 预生成的表情差分（第一个必须是 normal，其余用图生图从 normal 派生，每多一个多花一次绘图费）
   audio:
     type: object
     fields:

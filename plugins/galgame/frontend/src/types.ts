@@ -92,6 +92,8 @@ export interface StoryNode {
   type: "line" | "choice" | "free" | "end";
   speaker: string;
   emotion: string;
+  /** Stage slot of the sprite: left / center / right (sticky when omitted). */
+  position?: string;
   text: string;
   next: string;
   sfx: string;

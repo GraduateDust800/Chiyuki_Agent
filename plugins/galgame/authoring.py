@@ -169,6 +169,8 @@ _GUIDE: Dict[str, str] = {  # i18n: keep
         "- sfx 可用值：" + ", ".join(_USABLE_SFX) + "\n"
         "- music 可用值：" + ", ".join(_USABLE_MUSIC) + "（留空表示保持当前 BGM；silence 停掉 BGM）\n"
         "- emotion 可用值：" + ", ".join(sorted(EMOTION_PROMPTS)) + "\n"
+        "- position 可选值：left、center、right（立绘站位；连续同一位置可省略，"
+        "单人独处一幕用 center，有方位感时用 left 或 right）。\n"
         "- speaker 写「旁白」并设 narration:true 时不会配音，也没有立绘表情。"
     ),
     "template": json.dumps({  # i18n: keep

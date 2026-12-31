@@ -457,6 +457,48 @@ def find_generated(kind: str, prompt: str, scope: str = "") -> Optional[str]:
     return None
 
 
+def generated_bytes(kind: str, prompt: str, scope: str = "") -> Optional[bytes]:
+    """Return the raw bytes of a cached image, or ``None`` when trimmed/absent."""
+    stem = prompt_key(kind, prompt, scope)
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        path = GENERATED_DIR / f"{stem}{ext}"
+        if path.is_file():
+            try:
+                return path.read_bytes()
+            except OSError:
+                return None
+    return None
+
+
+def save_reference(prompt: str, data: bytes, scope: str = "") -> None:
+    """Sidecar that keeps a sprite's *uncut* bytes for image-to-image diffs.
+
+    Written next to the keyed PNG the gallery serves; ``.ref`` is not a
+    recognised image extension, so gallery listings and ``max_images`` trims
+    (which remove it together with its picture) never show it.
+    """
+    stem = prompt_key("sprite", prompt, scope)
+    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    path = GENERATED_DIR / f"{stem}.ref"
+    try:
+        with _LOCK:
+            path.write_bytes(data)
+    except OSError:
+        pass
+
+
+def reference_bytes(prompt: str, scope: str = "") -> Optional[bytes]:
+    """The uncut reference for an expression diff (falls back to the cut PNG)."""
+    stem = prompt_key("sprite", prompt, scope)
+    path = GENERATED_DIR / f"{stem}.ref"
+    if path.is_file():
+        try:
+            return path.read_bytes()
+        except OSError:
+            pass
+    return generated_bytes("sprite", prompt, scope)
+
+
 def save_generated(kind: str, prompt: str, data: bytes,
                    max_images: int = 0, scope: str = "") -> str:
     stem = prompt_key(kind, prompt, scope)
@@ -491,6 +533,10 @@ def _trim_generated(max_images: int) -> None:
     for path in files[: max(0, len(files) - max_images)]:
         try:
             path.unlink()
+            # A sprite's uncut i2i reference must not outlive its picture.
+            sidecar = path.with_suffix(".ref")
+            if sidecar.is_file():
+                sidecar.unlink()
         except Exception:
             pass
 

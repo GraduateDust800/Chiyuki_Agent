@@ -355,7 +355,7 @@ def build_app(runtime) -> Any:
             kind = "sprite"
         return {"ok": True,
                 **runtime.request_draw(kind, prompt, str(payload.get("scene") or ""),
-                                       story_id=story_id)}
+                                       story_id=story_id, emotion=emotion)}
 
     @app.get("/api/autodraw/job/{key}")
     async def get_job(key: str):

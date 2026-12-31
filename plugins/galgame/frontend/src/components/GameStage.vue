@@ -51,18 +51,21 @@
       </div>
     </header>
 
-    <!-- 立绘：CG 已经把人画进去了，这时让她退场 -->
-    <SpriteCard
-      v-if="state.node && state.node.type !== 'end' && !state.stageCg && !hidden"
-      :url="spriteUrl"
-      :emotion="state.spriteEmotion"
-      :loading="state.spriteLoading"
-      :name="boot.character.name"
-      :gradient="'linear-gradient(160deg,#2b1a33 0%,#5a2f45 55%,#8a4a52 100%)'"
-    />
+    <!-- 立绘：柚子社式舞台立绘——旁白与 CG 时退场，说话的人亮着 -->
+    <transition name="sprite-stage">
+      <SpriteCard
+        v-if="spriteVisible"
+        :url="spriteUrl"
+        :emotion="state.spriteEmotion"
+        :loading="state.spriteLoading"
+        :name="boot.character.name"
+        :speaking="spriteSpeaking"
+        :position="spritePosition"
+      />
+    </transition>
 
     <!-- 底部 -->
-    <footer v-if="!state.ending && !hidden" class="dock" :class="{ 'has-bust': hasBust }" @click.stop>
+    <footer v-if="!state.ending && !hidden" class="dock" @click.stop>
       <!-- 玩家自己刚说出的话：先看她/他，再让对方回应 -->
       <DialogBox
         v-if="state.playerLine"
@@ -227,6 +230,7 @@ import BacklogPanel from "./BacklogPanel.vue";
 import SavePanel from "./SavePanel.vue";
 import GalleryPanel from "./GalleryPanel.vue";
 import { audio } from "@/composables/useAudio";
+import { diffOf } from "@/emotion";
 import { gradientFor } from "@/composables/useGame";
 import type { Game } from "@/composables/useGame";
 import type { Bootstrap, BootSettings, StoryOption } from "@/types";
@@ -264,17 +268,40 @@ const affectionPct = computed(() =>
 );
 
 const spriteUrl = computed(() => {
-  const emotion = state.spriteEmotion || "normal";
-  return state.sprites[emotion] || state.spriteUrl || "";
+  const diff = diffOf(state.spriteEmotion || "normal");
+  return state.sprites[diff] || state.spriteUrl || "";
+});
+
+/** The sprite is on stage whenever a scene line is up (not CG, not ending). */
+const spriteVisible = computed(() => {
+  if (!state.node || state.node.type === "end") return false;
+  if (state.stageCg || hidden.value) return false;
+  // Third-person narration clears the stage, exactly like the reference
+  // game: sprites leave, the box says its line, the next speaker re-enters.
+  return !state.node.narration;
+});
+
+/** Speaking characters are lit; listeners (and the heroine during the
+ * player's line) stand dimmed on their slot. */
+const spriteSpeaking = computed(() => {
+  const node = state.node;
+  if (!node || state.playerLine) return false;
+  if (node.narration) return false;
+  const speaker = String(node.speaker || "").trim();
+  if (!speaker) return true;
+  return [props.boot.character.display_name, props.boot.character.name]
+    .filter(Boolean)
+    .includes(speaker);
+});
+
+/** Stage slot: left / center / right, whatever the last positioned line set. */
+const spritePosition = computed(() => {
+  const slot = String(state.spritePosition || "center");
+  return ["left", "center", "right"].includes(slot) ? slot : "center";
 });
 
 /** What fills the stage: the CG when one is up, otherwise the background. */
 const stageImage = computed(() => state.cgUrl || state.bgUrl);
-
-/** The bust lives in the dialog's bottom-left corner; the box makes room for her. */
-const hasBust = computed(
-  () => !!state.node && state.node.type !== "end" && !state.stageCg && !hidden.value
-);
 
 /** Multi-character beats list everyone on stage (the heroine alone stays quiet). */
 const castNames = computed(() => {
@@ -551,9 +578,10 @@ onUnmounted(() => {
   overflow: hidden;
   background: #05080f;
   user-select: none;
-  /* Shared with SpriteCard: the bust's width, and therefore how much the
-     dialogue box has to move its text to the right. */
-  --bust-w: min(30vh, 19vw, 260px);
+  /* Shared with SpriteCard: how tall a standing sprite is, and therefore how
+     far up from the bottom edge she reaches. The dialog box simply overlays
+     her lower body, Yuzu-style. */
+  --sprite-h: min(64vh, 52vw);
 }
 
 .bg {
@@ -771,10 +799,18 @@ onUnmounted(() => {
   z-index: 20;
 }
 
-/* Leaves the bottom-left corner of the box to the bust instead of letting
-   text run underneath her. */
-.dock.has-bust :deep(.dialog) {
-  padding-left: calc(var(--bust-w) + clamp(14px, 2vw, 30px));
+/* Sprite leaving the stage (narration / CG): a quiet fade, no pop. */
+.sprite-stage-leave-active {
+  transition: opacity 0.5s ease;
+}
+.sprite-stage-leave-to {
+  opacity: 0;
+}
+.sprite-stage-enter-active {
+  transition: opacity 0.3s ease;
+}
+.sprite-stage-enter-from {
+  opacity: 0;
 }
 
 .branching {
@@ -977,7 +1013,7 @@ onUnmounted(() => {
 
 @media (max-width: 760px) {
   .stage {
-    --bust-w: min(26vh, 24vw, 160px);
+    --sprite-h: min(54vh, 74vw);
   }
   .hud {
     padding: 10px 12px;

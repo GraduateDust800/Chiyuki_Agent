@@ -84,6 +84,7 @@ class ImageClient:
                 or "ark.cn-beijing" in base)
 
     def generate(self, prompt: str, model: Optional[str] = None,
+                 image: Optional[List[Any]] = None,
                  **overrides: Any) -> Dict[str, Any]:
         if not self.api_key:
             raise ImageGenError(
@@ -99,6 +100,12 @@ class ImageClient:
             "prompt": prompt,
         }
         pending = dict(overrides)
+        # Image-to-image: Ark (doubao-seedream) takes ``image`` as a list of
+        # public URLs or ``data:`` URIs. Raw base64 without the data-uri prefix
+        # is rejected with InvalidParameter, so callers must pass either a URL
+        # or an already-prefixed data URI.
+        if image:
+            payload["image"] = [str(item) for item in image if str(item or "").strip()]
         if self._uses_size_field(target_model):
             # Translate the shared ``image_size`` parameter to Ark's ``size``.
             requested = pending.get("size") or pending.get("image_size")

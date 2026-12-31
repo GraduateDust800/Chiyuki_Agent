@@ -16,6 +16,7 @@ import type {
   SuggestedAction,
 } from "@/types";
 import { audio } from "./useAudio";
+import { diffOf } from "@/emotion";
 
 export interface Toast {
   id: number;
@@ -85,6 +86,8 @@ export function createGame(boot: Bootstrap) {
     spriteUrl: "",
     spriteLoading: false,
     spriteEmotion: "normal",
+    /** Stage slot of the sprite (left / center / right), sticky between lines. */
+    spritePosition: "center",
     freeBusy: false,
     freeTurns: 0,
     freeReply: "",
@@ -273,6 +276,7 @@ export function createGame(boot: Bootstrap) {
     state.titleBg = "";
     state.sprites = {};
     state.spriteUrl = "";
+    state.spritePosition = "center";
     clearPlayerLine();
     beginRun();
     state.voice = boot.character.voice || "";
@@ -390,7 +394,9 @@ export function createGame(boot: Bootstrap) {
     const label = emotion || "normal";
     state.spriteEmotion = label;
     if (!state.drawAvailable) return "";
-    const cached = state.sprites[label];
+    // Only 4 sprite diffs exist on disk; a "shy" line reuses the smile one.
+    const diff = diffOf(label);
+    const cached = state.sprites[diff];
     if (cached) {
       state.spriteUrl = cached;
       return cached;
@@ -398,11 +404,11 @@ export function createGame(boot: Bootstrap) {
     const token = (spriteToken += 1);
     state.spriteLoading = true;
     try {
-      const first = await api.draw({ kind: "sprite", emotion: label, story_id: storyId });
+      const first = await api.draw({ kind: "sprite", emotion: diff, story_id: storyId });
       const url = await resolveDraw(first, "sprite");
       if (token !== spriteToken) return "";
       if (url) {
-        state.sprites[label] = url;
+        state.sprites[diff] = url;
         state.spriteUrl = url;
         return url;
       }
@@ -636,6 +642,11 @@ export function createGame(boot: Bootstrap) {
       if (!state.stageCg) void ensureSprite(node.emotion);
       audio.playEmotion(node.emotion, { volume: 0.6 });
     }
+    if (node.position) {
+      state.spritePosition = ["left", "center", "right"].includes(node.position)
+        ? node.position
+        : "center";
+    }
     if (node.bg_prompt) {
       void ensureBackground(node.bg_prompt, node.bg || node.id);
     }
@@ -691,6 +702,7 @@ export function createGame(boot: Bootstrap) {
     state.music = "theme";
     state.sprites = {};
     state.spriteUrl = "";
+    state.spritePosition = "center";
     clearPlayerLine();
     beginRun();
     startedAt = Date.now();

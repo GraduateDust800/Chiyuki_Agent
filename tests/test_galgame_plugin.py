@@ -1641,7 +1641,8 @@ def test_http_refine_branch_cg_and_bootstrap_switches():
     seen = {}
 
     def fake_refine(text, node=None, history=None, affection=0, character=None,
-                    tone="", story_meta=None, bg_prompt="", language=""):
+                    tone="", story_meta=None, bg_prompt="", language="",
+                    memory_summary=""):
         seen.update(text=text, tone=tone, affection=affection,
                     node=(node or {}).get("id"))
         return {"text": "我伸手接过那袋鸡蛋，指尖有点凉。", "offline": False}
@@ -2215,8 +2216,8 @@ def test_http_autodraw_accepts_a_cg_request():
     client = TestClient(build_app(runtime))
     seen = {}
 
-    def fake_draw(kind, prompt, scene="", story_id=""):
-        seen.update(kind=kind, prompt=prompt, scene=scene)
+    def fake_draw(kind, prompt, scene="", story_id="", emotion=""):
+        seen.update(kind=kind, prompt=prompt, scene=scene, emotion=emotion)
         return {"state": "disabled", "reason": "test"}
 
     runtime.request_draw = fake_draw
@@ -2468,3 +2469,165 @@ def test_runtime_speak_translates_to_selected_voice_language(monkeypatch, tmp_pa
     assert seen["text"] == "行かないで。"
     runtime.speak("别走。", language="zh")
     assert seen["text"] == "别走。"
+
+
+# ----------------------------------------------------------- sprite diffs (i2i)
+def _png_bytes() -> bytes:
+    return b"\x89PNG\r\n\x1a\n" + b"fake-png-body"
+
+
+def test_sprite_diff_prompt_derives_from_reference():
+    from plugins.galgame import GalgameRuntime
+
+    config = json.loads(json.dumps(DEFAULT_CONFIG))
+    runtime = GalgameRuntime(config)
+    diff = runtime.sprite_prompt("smile", "default")
+    base = runtime.sprite_prompt("normal", "default")
+    # A diff says what may change (the face) and what must not (hair, outfit).
+    assert "表情差分" in diff and "参考图" in diff and "保持" in diff
+    # The base sprite prompt stays reference-free: it *is* the reference.
+    assert "表情差分" not in base
+
+
+def test_request_draw_passes_reference_for_diffs_only(monkeypatch):
+    from plugins.galgame import GalgameRuntime
+
+    config = json.loads(json.dumps(DEFAULT_CONFIG))
+    runtime = GalgameRuntime(config)
+    seen = {}
+    monkeypatch.setattr(runtime.autodraw, "request",
+                        lambda kind, prompt, scene="", character="", scope="",
+                        reference_prompt="": seen.update(
+                            kind=kind, prompt=prompt,
+                            reference_prompt=reference_prompt, scope=scope)
+                        or {"state": "disabled"})
+    runtime.request_draw("sprite", "笑", story_id="default", emotion="smile")
+    assert seen["reference_prompt"] == runtime.sprite_prompt("normal", "default")
+    runtime.request_draw("sprite", "平静", story_id="default", emotion="normal")
+    assert seen["reference_prompt"] == ""
+
+
+def test_diff_job_sends_reference_image(monkeypatch, tmp_path):
+    monkeypatch.setattr(gal_store, "GENERATED_DIR", tmp_path / "gen")
+
+    config = json.loads(json.dumps(DEFAULT_CONFIG))
+    normal_prompt = "normal sprite prompt"
+    gal_store.save_generated("sprite", normal_prompt, _png_bytes(),
+                             scope="default")
+
+    class FakeClient:
+        model = "fake"
+
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, prompt, model=None, **kwargs):
+            self.calls.append(kwargs)
+            return {"data": [{"url": "http://example.test/diff.png"}]}
+
+    draw = AutoDraw(config)
+    draw._client = FakeClient()
+    draw._run("k", "sprite", "diff prompt", cache_scope="default",
+              scope="default", reference_prompt=normal_prompt)
+    sent = draw._client.calls[0]
+    assert sent["image"], "diff must ride an image-to-image reference"
+    assert sent["image"][0].startswith("data:image/png;base64,")
+
+
+def test_diff_job_draws_missing_reference_itself(monkeypatch, tmp_path):
+    import plugins.galgame.autodraw as gal_autodraw
+
+    monkeypatch.setattr(gal_store, "GENERATED_DIR", tmp_path / "gen")
+    # The fake API returns a URL; pretend the download works so the raw
+    # picture lands in the cache (and the .ref sidecar) for the diff to use.
+    monkeypatch.setattr(gal_autodraw, "_download",
+                        lambda url, timeout=120.0: _png_bytes())
+
+    config = json.loads(json.dumps(DEFAULT_CONFIG))
+    normal_prompt = "normal sprite prompt"
+
+    class FakeClient:
+        model = "fake"
+
+        def __init__(self):
+            self.calls = []
+
+        def generate(self, prompt, model=None, **kwargs):
+            self.calls.append((prompt, kwargs))
+            return {"data": [{"url": "http://example.test/x.png"}]}
+
+    draw = AutoDraw(config)
+    draw._client = FakeClient()
+    # No cached base picture: the first call draws the reference, the second
+    # the diff — and the diff still gets the reference image.
+    draw._run("k", "sprite", "diff prompt", cache_scope="default",
+              scope="default", reference_prompt=normal_prompt)
+    assert len(draw._client.calls) == 2
+    assert "image" in draw._client.calls[1][1]
+
+
+def test_diff_falls_back_to_text_only_when_model_rejects_image():
+    config = json.loads(json.dumps(DEFAULT_CONFIG))
+
+    class PickyClient:
+        model = "fake"
+
+        def generate(self, prompt, model=None, **kwargs):
+            if "image" in kwargs:
+                raise RuntimeError("image param rejected")
+            return {"data": [{"url": "http://example.test/plain.png"}]}
+
+    draw = AutoDraw(config)
+    draw._client = PickyClient()
+    payload = draw._generate("sprite", "diff prompt", config["autodraw"],
+                             reference=_png_bytes())
+    assert payload["data"][0]["url"].endswith("plain.png")
+
+
+def test_image_client_puts_image_list_into_payload(monkeypatch):
+    httpx = pytest.importorskip("httpx")
+    from plugins.image_gen.client import ImageClient
+
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"data": [{"url": "http://example.test/1.png"}]}
+
+    class FakeClientCtx:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            captured["url"] = url
+            captured["payload"] = json
+            return FakeResponse()
+
+    monkeypatch.setattr(httpx, "Client", FakeClientCtx)
+    client = ImageClient(api_key="k", base_url="http://x", model="m")
+    client.generate("画一只猫", image=["data:image/png;base64,AAA"])
+    assert captured["payload"]["image"] == ["data:image/png;base64,AAA"]
+    client.generate("画一只猫")
+    assert "image" not in captured["payload"]
+
+
+def test_story_normalise_keeps_sprite_position():
+    data = {
+        "id": "t",
+        "title": "t",
+        "start": "a",
+        "nodes": {
+            "a": {"type": "line", "text": "你好", "emotion": "normal",
+                  "position": "left"},
+        },
+    }
+    story = gal_story.normalise(data)
+    assert story["nodes"]["a"]["position"] == "left"

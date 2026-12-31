@@ -218,6 +218,10 @@ def normalise(data: Dict[str, Any], fallback_id: str = "default") -> Dict[str, A
                 "type": node_type,
                 "speaker": str(raw_node.get("speaker") or ""),
                 "emotion": str(raw_node.get("emotion") or "normal").lower(),
+                # Stage position of the sprite (Yuzu-style slots). Empty keeps
+                # whatever slot the previous line used; the frontend defaults
+                # to centre.
+                "position": str(raw_node.get("position") or "").lower(),
                 "text": str(raw_node.get("text") or ""),
                 "next": str(raw_node.get("next") or ""),
                 "sfx": str(raw_node.get("sfx") or ""),

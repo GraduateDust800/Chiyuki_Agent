@@ -1,7 +1,7 @@
 <template>
   <div
     class="sprite"
-    :class="{ empty: !url, loading }"
+    :class="[`pos-${position}`, { empty: !url, loading, speaking }]"
     :title="name ? `${name} · ${emotionLabel}` : emotionLabel"
   >
     <transition name="sprite-fade">
@@ -25,29 +25,31 @@ const props = defineProps<{
   emotion: string;
   loading: boolean;
   name: string;
-  gradient: string;
+  speaking: boolean;
+  /** Stage slot: left / center / right (Yuzu-style). */
+  position: string;
 }>();
 
 const emotionLabel = computed(() => labelOf(props.emotion) || "平静");
 </script>
 
 <style scoped>
-/* A keyed-out bust standing in the bottom-left corner of the dialogue box,
-   Senren-Banka style: no card, no frame, no background — the transparent PNG
-   is simply planted on the stage and the box slides to the right of her.
-   --bust-w is set on .stage (GameStage.vue) so the dialog padding can share it. */
+/* A keyed-out standing sprite planted on the stage, Yuzu-style: the dialogue
+   box overlays her lower body; the speaker is lit, listeners stand dimmed on
+   their slot. --sprite-h is set on .stage (GameStage.vue). */
 .sprite {
   position: absolute;
-  left: calc(50% - min(590px, 47vw) + 2px);
   bottom: 0;
-  width: var(--bust-w, min(30vh, 19vw, 260px));
-  height: calc(var(--bust-w, min(30vh, 19vw, 260px)) * 1.5);
-  z-index: 22;
+  height: var(--sprite-h, min(64vh, 52vw));
+  aspect-ratio: 896 / 1152;
+  z-index: 16;
   pointer-events: none;
   display: flex;
   align-items: flex-end;
-  justify-content: flex-start;
+  justify-content: center;
   animation: rise 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transition: left 0.7s cubic-bezier(0.3, 0.7, 0.3, 1),
+    right 0.7s cubic-bezier(0.3, 0.7, 0.3, 1);
 }
 
 @keyframes rise {
@@ -61,30 +63,59 @@ const emotionLabel = computed(() => labelOf(props.emotion) || "平静");
   }
 }
 
+.pos-left {
+  left: clamp(6px, 3.5vw, 56px);
+}
+.pos-center {
+  left: 50%;
+  margin-left: calc(var(--sprite-h, min(64vh, 52vw)) * -0.389);
+}
+.pos-right {
+  right: clamp(6px, 3.5vw, 56px);
+}
+
 .bust {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  object-position: bottom left;
-  filter: drop-shadow(0 18px 38px rgba(0, 0, 0, 0.42))
+  object-position: bottom center;
+  filter: brightness(0.6) saturate(0.82)
+    drop-shadow(0 18px 38px rgba(0, 0, 0, 0.42))
     drop-shadow(0 2px 6px rgba(0, 0, 0, 0.32));
-  transition: filter 0.4s ease;
+  transition: filter 0.45s ease;
+  /* Idle breathing: a slow, small bob so she never looks like a sticker. */
+  animation: breathe 4.6s ease-in-out infinite;
+}
+
+.speaking .bust {
+  filter: none
+    drop-shadow(0 18px 38px rgba(0, 0, 0, 0.42))
+    drop-shadow(0 2px 6px rgba(0, 0, 0, 0.32));
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-0.7%);
+  }
 }
 
 .sprite-fade-enter-active,
 .sprite-fade-leave-active {
-  transition: opacity 0.55s ease;
+  transition: opacity 0.4s ease;
 }
-
 .sprite-fade-enter-from,
 .sprite-fade-leave-to {
   opacity: 0;
 }
 
 .placeholder {
-  width: 78%;
-  height: 58%;
-  margin-bottom: 6px;
+  width: 58%;
+  height: 52%;
+  margin-bottom: 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -121,9 +152,6 @@ const emotionLabel = computed(() => labelOf(props.emotion) || "平静");
 }
 
 @media (max-width: 760px) {
-  .sprite {
-    left: calc(3vw + 2px);
-  }
   .ph-sub {
     display: none;
   }

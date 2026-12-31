@@ -152,7 +152,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
         # Warm the cache while the player is still on the title screen.
         "prefetch": True,
         "prefetch_backgrounds": 4,
-        "prefetch_sprites": ["normal"],
+        "prefetch_sprites": ["normal", "smile", "sad", "surprised"],
     },
     # ---- Audio ------------------------------------------------------------
     "audio": {

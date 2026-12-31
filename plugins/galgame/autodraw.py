@@ -19,6 +19,7 @@ hint, never a fake illustration.
 """
 from __future__ import annotations
 
+import base64
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -155,12 +156,17 @@ class AutoDraw:
 
     # ------------------------------------------------------------------- API
     def request(self, kind: str, prompt: str, scene: str = "",
-                character: str = "", scope: str = "") -> Dict[str, Any]:
+                character: str = "", scope: str = "",
+                reference_prompt: str = "") -> Dict[str, Any]:
         """Ask for a picture, returning immediately.
 
         ``character`` is the *story's* heroine (never the plugin's global
         default), so a sprite for 未有 cannot inherit 千雪's cat ears.
         ``scope`` (the story id) isolates sprite cache entries per story.
+        ``reference_prompt`` marks a sprite as an *expression diff*: when the
+        job runs it loads the cached picture of ``reference_prompt`` and sends
+        it along as an image-to-image reference, so the diff keeps the same
+        face and outfit instead of being re-invented from text alone.
 
         ``state`` is one of ``done`` (already cached), ``running`` (queued or in
         flight), ``disabled`` or ``failed``.
@@ -182,6 +188,10 @@ class AutoDraw:
             kind = "bg"
         scope = str(scope or "").strip()
         composed = self._compose(kind, prompt, character)
+        # The reference is looked up in the cache by its own composed prompt,
+        # so it must go through the same composition as the original request.
+        composed_ref = self._compose(kind, reference_prompt, character) \
+            if str(reference_prompt or "").strip() else ""
         cache_scope = scope if kind == "sprite" else ""
         cached = store.find_generated(kind, composed, cache_scope)
         if cached:
@@ -212,7 +222,8 @@ class AutoDraw:
                 "reason": "",
                 "url": "",
             }
-        self._pool.submit(self._run, key, kind, composed, cache_scope, scope)
+        self._pool.submit(self._run, key, kind, composed, cache_scope, scope,
+                          composed_ref)
         return {"state": "running", "key": key, "elapsed": 0.0}
 
     def job_status(self, key: str) -> Optional[Dict[str, Any]]:
@@ -321,10 +332,14 @@ class AutoDraw:
         return str(draw.get(key) or default)
 
     def _run(self, key: str, kind: str, prompt: str,
-             cache_scope: str = "", scope: str = "") -> None:
+             cache_scope: str = "", scope: str = "",
+             reference_prompt: str = "") -> None:
         draw = self._config.get("autodraw") or {}
         try:
-            payload = self._generate(kind, prompt, draw)
+            reference = b""
+            if kind == "sprite" and str(reference_prompt or "").strip():
+                reference = self._reference_sprite(reference_prompt, cache_scope, draw)
+            payload = self._generate(kind, prompt, draw, reference=reference)
             url = self._save(payload, kind, prompt, int(draw.get("max_images") or 0),
                              cache_scope)
             if kind == "bg":
@@ -340,7 +355,35 @@ class AutoDraw:
                 job.update(state="failed", finished=time.time(), reason=reason[:300])
             log.warning("galgame 绘图失败 (%s): %s", kind, reason)  # i18n: keep
 
-    def _generate(self, kind: str, prompt: str, draw: Dict[str, Any]) -> Dict[str, Any]:
+    # ------------------------------------------------- diff reference lookup
+    def _reference_sprite(self, reference_prompt: str, cache_scope: str,
+                          draw: Dict[str, Any]) -> bytes:
+        """Bytes of the cached base sprite an expression diff is derived from.
+
+        Diffs are queued alongside the base picture (two draw workers), so the
+        reference may not exist yet: in that case the base picture is drawn
+        *right here*, synchronously, before the diff proceeds. Whatever
+        happens, a diff still renders — worst case it falls back to text-only
+        generation inside ``_generate``.
+        """
+        prompt = str(reference_prompt or "").strip()
+        if not prompt:
+            return b""
+        cached = store.reference_bytes(prompt, cache_scope)
+        if cached:
+            return cached
+        try:
+            payload = self._generate("sprite", prompt, draw)
+            self._save(payload, "sprite", prompt,
+                       int(draw.get("max_images") or 0), cache_scope)
+        except Exception as exc:
+            log.warning("galgame 表情差分参考图生成失败，回退纯文生图：%s",  # i18n: keep
+                        str(exc)[:200])
+            return b""
+        return store.reference_bytes(prompt, cache_scope) or b""
+
+    def _generate(self, kind: str, prompt: str, draw: Dict[str, Any],
+                  reference: bytes = b"") -> Dict[str, Any]:
         """Generate with a graceful fallback.
 
         Image APIs differ wildly in which sampling knobs they accept
@@ -385,6 +428,14 @@ class AutoDraw:
             # before giving up.
             attempts.append({"image_size": safe_size})
         attempts.append({})
+        if reference and kind == "sprite":
+            uri = _image_data_uri(reference)
+            if uri:
+                # Image-to-image attempts first — an expression diff must keep
+                # the base sprite's face and outfit. Every variant is retried
+                # once more *without* the reference at the end of the chain, so
+                # a model that rejects ``image`` still yields a picture.
+                attempts = [dict(attempt, image=[uri]) for attempt in attempts[:-1]] + attempts
         last_error: Optional[Exception] = None
         for index, extra in enumerate(attempts):
             try:
@@ -403,6 +454,11 @@ class AutoDraw:
             raise RuntimeError("图片接口没有返回图片地址")  # i18n: keep
         data = _download(url)
         if kind == "sprite":
+            # Keep the *uncut* picture: expression diffs are generated
+            # image-to-image from this raw chroma-backdrop version, which is
+            # a far better reference than a transparent PNG (a model reading
+            # transparency usually invents its own backdrop).
+            store.save_reference(prompt, data, scope=cache_scope)
             data = self._key_out(data)
         return store.save_generated(kind, prompt, data, max_images=max_images,
                                     scope=cache_scope)
@@ -447,6 +503,16 @@ class AutoDraw:
 
 def _cutout_enabled(draw: Dict[str, Any]) -> bool:
     return bool(draw.get("sprite_cutout", True))
+
+
+def _image_data_uri(data: bytes) -> str:
+    """Wrap raw image bytes as a ``data:`` URI (Ark rejects bare base64)."""
+    if not data:
+        return ""
+    from .store import _ext_from_bytes
+    mime = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}.get(
+        _ext_from_bytes(data), "image/png")
+    return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
 
 
 def _backdrop_phrase(draw: Dict[str, Any]) -> str:

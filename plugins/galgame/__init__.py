@@ -176,20 +176,41 @@ class GalgameRuntime:
             "tagline": str(raw.get("tagline") or ""),
         }
 
+    #: Emotions that get their own generated sprite diff. Every other emotion
+    #: label is mapped onto the nearest of these by the frontend, so artwork
+    #: stays bounded while dialogue can still use the full 16-label palette.
+    SPRITE_DIFFS = ("normal", "smile", "sad", "surprised")
+
     def sprite_prompt(self, emotion: str, story_id: str = "") -> str:
         base = self.public_character(story_id)["portrait_prompt"]
         fragment = EMOTION_PROMPTS.get(emotion or "normal") or EMOTION_PROMPTS["normal"]
         # No scene here: :meth:`AutoDraw._compose` appends the flat chroma
         # backdrop that gets keyed out, so the bust never carries a background.
+        if emotion and emotion != "normal" and emotion in EMOTION_PROMPTS:
+            # A diff is generated image-to-image *from the cached normal
+            # sprite*: the wording tells the model what may change (the face)
+            # and what must not (hair, outfit, framing).
+            return (  # i18n: keep
+                f"同一角色的表情差分：{fragment}。"
+                f"保持角色的发型、发饰、服装、姿势构图与参考图完全一致，"
+                f"{base}，上半身立绘"
+            )
         return f"{base}，{fragment}，上半身立绘"  # i18n: keep
 
     # ------------------------------------------------------------------- draw
     def request_draw(self, kind: str, prompt: str, scene: str = "",
-                     story_id: str = "") -> Dict[str, Any]:
+                     story_id: str = "", emotion: str = "") -> Dict[str, Any]:
         target = str(story_id or "").strip() or self.story_id()
         character = str(self.public_character(target).get("name") or "")
+        # An expression diff is derived from the cached normal sprite via
+        # image-to-image, so a smile really is the same girl smiling.
+        reference_prompt = ""
+        if (str(kind or "").startswith("sprite") and emotion
+                and emotion != "normal"):
+            reference_prompt = self.sprite_prompt("normal", target)
         return self.autodraw.request(kind, prompt, scene,
-                                     character=character, scope=target)
+                                     character=character, scope=target,
+                                     reference_prompt=reference_prompt)
 
     def draw_job(self, key: str) -> Optional[Dict[str, Any]]:
         return self.autodraw.job_status(key)
@@ -219,7 +240,7 @@ class GalgameRuntime:
         for key, prompt in seen.items():
             items.append({"kind": "bg", "prompt": prompt, "scene": key,
                           "character": who, "scope": target})
-        emotions = draw_cfg.get("prefetch_sprites") or ["normal"]
+        emotions = draw_cfg.get("prefetch_sprites") or list(self.SPRITE_DIFFS)
         for emotion in emotions:
             label = str(emotion or "normal")
             items.append({"kind": "sprite",
