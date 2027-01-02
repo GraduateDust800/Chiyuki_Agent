@@ -8,6 +8,10 @@ fields:
   debug:
     type: boolean
     default: false
+  data_dir:
+    type: string
+    default: ''
+    description: 转写缓存与临时文件的存放目录；留空使用 data/plugin_data/voice_recognition。
   asr:
     type: object
     fields:
@@ -110,6 +114,43 @@ fields:
             type: string
             default: ''
         description: '如果改用本地识别：provider: local，并安装 faster-whisper'
+  llm_fix:
+    type: object
+    fields:
+      enabled:
+        type: boolean
+        default: true
+        description: 开启后 ASR 转写结果会先交给 LLM 校对（要求模型返回 JSON），失败时自动回退原始文本。
+      base_url:
+        type: string
+        default: ''
+        description: 校对模型端点，留空复用核心 summary_model 的 base_url。
+      api_key:
+        type: string
+        default: ''
+        description: 校对模型 Key，留空复用核心 summary_model 的 api_key。
+      model:
+        type: string
+        default: ''
+        description: 校对模型名，留空复用核心 summary_model 的 model。
+      timeout:
+        type: number
+        default: 30.0
+      temperature:
+        type: number
+        default: 0.0
+      max_tokens:
+        type: integer
+        default: 1024
+      thinking:
+        type: boolean
+        default: false
+        description: 是否让校对模型开启思考模式（部分端点不支持会自动去掉该字段重试）。
+      prompt:
+        type: string
+        default: ''
+        description: 自定义校对系统提示词，留空使用内置提示词（需返回含 text 字段的 JSON）。
+    description: 语音转文本后的 LLM 修复/校对（默认开启，可关闭）。
   cache:
     type: object
     fields:

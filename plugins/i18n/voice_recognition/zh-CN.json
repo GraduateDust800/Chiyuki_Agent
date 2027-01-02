@@ -45,5 +45,10 @@
   "voice_recognition_f2fc71aa77": "暂不支持 AMR-WB（宽带）语音",
   "voice_recognition_f7b0fca9fa": "AMR 解码器初始化失败",
   "voice_recognition_fc9ecbcdc1": "请求原始语音失败: %s",
-  "voice_recognition_fd3c14de01": "语音识别未启用"
+  "voice_recognition_fd3c14de01": "语音识别未启用",
+  "voice_recognition_llm_fix_drop_field": "LLM 校对端点不接受 {0} 字段，去掉后重试",
+  "voice_recognition_llm_fix_no_model": "未配置 LLM 校对模型且 summary_model 不可用，跳过校对",
+  "voice_recognition_llm_fix_http_error": "LLM 校对失败 HTTP {0}: {1}，使用原始转写",
+  "voice_recognition_llm_fix_bad_json": "LLM 校对未返回有效 JSON（{0}），使用原始转写",
+  "voice_recognition_llm_fix_failed": "LLM 校对异常: {0}，使用原始转写"
 }

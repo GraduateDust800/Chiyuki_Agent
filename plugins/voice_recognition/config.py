@@ -82,6 +82,21 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         },
     },
 
+    # ASR 之后的 LLM 二次校对：修正同音字、专有名词误写和标点断句。
+    # 要求模型返回 JSON（{"text": "..."}），解析或请求失败时回退原始转写。
+    "llm_fix": {
+        "enabled": True,
+        # 以下三项留空时复用 config.json 的 summary_model
+        "base_url": "",
+        "api_key": "",
+        "model": "",
+        "timeout": 30.0,
+        "temperature": 0.0,
+        "max_tokens": 1024,
+        # 自定义校对提示词（留空使用内置提示词）
+        "prompt": "",
+    },
+
     "cache": {
         # 按音频内容哈希缓存转写结果，避免重复计费
         "enabled": True,

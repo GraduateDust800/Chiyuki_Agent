@@ -611,11 +611,18 @@ class Transcriber:
                  tmp_dir: Optional[Path] = None, debug: bool = False,
                  decode_silk: bool = True, silk_sample_rate: int = 24000,
                  decode_amr: bool = True, amr_sample_rate: int = 16000,
-                 min_sample_rate: int = 16000):
+                 min_sample_rate: int = 16000,
+                 llm_fix_cfg: Optional[Dict[str, Any]] = None,
+                 app_config: Any = None):
+        from . import llm_fix
+
         self.asr = asr
         self.cache_path = Path(cache_path)
         self.tmp_dir = Path(tmp_dir) if tmp_dir else None
         self.debug = debug
+        self.llm_fix_cfg = dict(llm_fix_cfg or {})
+        self.app_config = app_config
+        self._llm_fix = llm_fix
         self.decode_silk = bool(decode_silk)
         self.silk_sample_rate = int(silk_sample_rate or 24000)
         self.decode_amr = bool(decode_amr)
@@ -659,10 +666,14 @@ class Transcriber:
         log.debug(_i18n_t("voice_recognition_5f8ef3e3e2", "读取音频来源: %s"), str(source)[:200])
         data, filename = read_source(source, self.tmp_dir)
         digest = hashlib.sha1(data).hexdigest()
+        # LLM 校对开关/模型/提示词变化时使用不同缓存键，避免关掉开关后仍返回旧的校对结果。
+        fix_on = self._llm_fix.is_enabled(self.llm_fix_cfg, self.app_config)
+        cache_key = (f"{digest}:llmfix:{self._llm_fix.cache_fingerprint(self.llm_fix_cfg, self.app_config)}"
+                     if fix_on else digest)
         log.debug(_i18n_t("voice_recognition_40f5751566", "音频 %s 大小=%d 字节"), digest[:12], len(data))
         if self.cache_enabled:
             with self._lock:
-                cached = self._cache.get(digest)
+                cached = self._cache.get(cache_key)
             if cached is not None:
                 log.debug(_i18n_t("voice_recognition_edb28aed18", "命中转写缓存 %s: %s"), digest[:12], cached)
                 return cached
@@ -678,9 +689,12 @@ class Transcriber:
         text = self.asr.transcribe_bytes(data, filename, language=language, prompt=prompt)
         text = (text or "").strip()
         log.debug(_i18n_t("voice_recognition_2e21ec52dc", "ASR 返回: %r"), text)
+        if text and fix_on:
+            text = self._llm_fix.fix_text(text, self.llm_fix_cfg,
+                                          self.app_config, language=language)
         if self.cache_enabled and text:
             with self._lock:
-                self._cache[digest] = text
+                self._cache[cache_key] = text
                 self._save_cache()
         return text
 

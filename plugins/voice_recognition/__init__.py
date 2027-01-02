@@ -88,7 +88,9 @@ class VoiceRecognitionPlugin(Plugin):
             silk_sample_rate=int(asr_cfg.get("silk_sample_rate", 24000) or 24000),
             decode_amr=bool(asr_cfg.get("decode_amr", True)),
             amr_sample_rate=int(asr_cfg.get("amr_sample_rate", 16000) or 16000),
-            min_sample_rate=int(asr_cfg.get("min_sample_rate", 16000) or 0))
+            min_sample_rate=int(asr_cfg.get("min_sample_rate", 16000) or 0),
+            llm_fix_cfg=config.get("llm_fix", {}) or {},
+            app_config=app_config)
         self._transcriber = transcriber
         self._started = True
 
@@ -188,9 +190,15 @@ class VoiceRecognitionPlugin(Plugin):
             if not args or is_help_request(args):
                 if transcriber is None:
                     return usage()
+                from . import llm_fix
+
+                fix_cfg = self._config.get("llm_fix", {}) or {}
+                app_config = getattr(self._ctx, "app_config", None)
+                fix_state = "on" if llm_fix.is_enabled(fix_cfg, app_config) else "off"
                 return (usage() + "\n\n"
                         f"provider={self._config.get('asr', {}).get('provider')}, "
-                        f"asr={'on' if transcriber.configured else 'off'}")
+                        f"asr={'on' if transcriber.configured else 'off'}, "
+                        f"llm_fix={fix_state}")
             if transcriber is None:
                 return _i18n_t("voice_recognition_4f9b811f3f", "语音识别未启用。")
             asr_cfg = self._config.get("asr", {}) or {}

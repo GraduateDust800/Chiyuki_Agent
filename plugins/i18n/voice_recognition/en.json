@@ -45,5 +45,10 @@
   "voice_recognition_f2fc71aa77": "AMR-WB (wideband) voice is not supported yet",
   "voice_recognition_f7b0fca9fa": "AMR decoder initialization failed",
   "voice_recognition_fc9ecbcdc1": "Failed to request original voice: %s",
-  "voice_recognition_fd3c14de01": "Speech recognition is not enabled"
+  "voice_recognition_fd3c14de01": "Speech recognition is not enabled",
+  "voice_recognition_llm_fix_drop_field": "LLM fix endpoint rejected field {0}; retrying without it",
+  "voice_recognition_llm_fix_no_model": "No LLM fix model configured and summary_model unavailable; skipping fix",
+  "voice_recognition_llm_fix_http_error": "LLM fix failed HTTP {0}: {1}; using original transcript",
+  "voice_recognition_llm_fix_bad_json": "LLM fix did not return valid JSON ({0}); using original transcript",
+  "voice_recognition_llm_fix_failed": "LLM fix error: {0}; using original transcript"
 }
