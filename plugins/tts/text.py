@@ -10,7 +10,28 @@ from src.i18n import make_t as _i18n_make_t
 _i18n_t = _i18n_make_t("tts")
 
 import re
-from typing import List
+from typing import Any, List
+
+
+class Segment(str):
+    """A spoken part plus the acting direction the rewrite model gave it.
+
+    A ``str`` subclass so every place that treats a voice part as text
+    (length caps, ``"".join``, caches, the QQ delivery) keeps working
+    unchanged; the direction only matters where a provider can use it.
+    """
+
+    direction: str = ""
+
+    def __new__(cls, text: str, direction: str = "") -> "Segment":
+        obj = super().__new__(cls, text)
+        obj.direction = str(direction or "").strip()
+        return obj
+
+
+def direction_of(part: Any) -> str:
+    """The acting direction attached to ``part`` (``""`` for a plain string)."""
+    return str(getattr(part, "direction", "") or "").strip()
 
 # Fenced code blocks (including the rich ``Quote`` / ``Product`` cards).
 _FENCE = re.compile(r"```.*?```", re.S)
@@ -293,27 +314,44 @@ def stream_segments(pieces, max_chars: int = 170, max_segments: int = 3,
     ``first_chars`` cuts a short opener out of the first part (``0`` = keep it
     whole) so the very first voice is ready in about a second instead of after
     a full paragraph has been synthesized.
+
+    Pieces may be :class:`Segment` instances carrying an acting direction.
+    Parts with different directions are never merged into one voice message
+    (the provider gets one instruction per request); parts without a
+    direction behave exactly as before.
     """
     limit = max(20, int(max_chars or 170))
     floor = max(0, int(min_chars or 0))
     cap = int(max_segments or 0)
     head_limit = max(0, int(first_chars or 0))
     buffer = ""
+    buffer_dir = ""
     emitted = 0
     first = True
     for piece in pieces or []:
+        direction = direction_of(piece)
         value = finish(str(piece or ""), punctuation)
         if not value:
             continue
         units = _pack_sentences(value, limit) if len(value) > limit else [value]
         for unit in units:
+            if buffer and direction != buffer_dir \
+                    and not (cap > 0 and emitted >= cap - 1):
+                # A new acting direction starts a new voice message.  Once the
+                # reserved final part is being filled there is no room for
+                # another part, so the tail keeps the direction it started with.
+                yield Segment(buffer, buffer_dir)
+                emitted += 1
+                buffer = ""
+            if not buffer:
+                buffer_dir = direction
             buffer += unit
             if first:
                 first = False
                 if head_limit and cap != 1:
                     head, rest = _head_split(buffer, head_limit)
                     if head:
-                        yield head
+                        yield Segment(head, buffer_dir)
                         emitted += 1
                         buffer = rest
                         continue
@@ -321,11 +359,11 @@ def stream_segments(pieces, max_chars: int = 170, max_segments: int = 3,
                 # The remaining text belongs to the reserved final part.
                 continue
             if len(buffer) >= max(1, floor):
-                yield buffer
+                yield Segment(buffer, buffer_dir)
                 emitted += 1
                 buffer = ""
     if buffer.strip():
-        yield buffer.strip()
+        yield Segment(buffer.strip(), buffer_dir)
 
 
 def truncate(text: str, max_chars: int) -> str:

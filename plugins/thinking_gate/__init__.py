@@ -29,6 +29,7 @@ _i18n_t = _i18n_make_t("thinking_gate")
 
 import copy
 import hashlib
+import json
 import re
 import threading
 import time
@@ -38,7 +39,7 @@ from src.logger import get_logger
 from src.plugin import Plugin, PluginContext
 from src.session_context import get_active_session
 
-from .classifier import classify
+from .classifier import classify, extract_reason
 from .config import as_bool, load_config
 
 log = get_logger("thinking_gate")
@@ -212,6 +213,7 @@ class ThinkingGatePlugin(Plugin):
         return f"{umo}:{digest}"
 
     def _classify(self, text: str, session: Any):
+        """Return ``(decision, reason, source, model, elapsed_ms, raw)``."""
         classifier_cfg = self._cfg.get("classifier") or {}
         cache_seconds = float(classifier_cfg.get("cache_seconds") or 0)
         key = self._cache_key(session, text)
@@ -220,18 +222,27 @@ class ThinkingGatePlugin(Plugin):
             with self._cache_lock:
                 cached = self._cache.get(key)
                 if cached and now - cached[0] <= cache_seconds:
-                    return cached[1], cached[2]
+                    # cached = (ts, decision, reason, model, raw)
+                    raw = cached[4] if len(cached) > 4 else ""
+                    model = cached[3] if len(cached) > 3 else ""
+                    return cached[1], cached[2], "cache", model, 0.0, raw
 
         history = getattr(session, "conversation_history", None)
         if history is None:
             fallback_session = get_active_session()
             history = getattr(fallback_session, "conversation_history", None)
         app_config = getattr(self._ctx, "app_config", None) if self._ctx else None
-        decision, reason = classify(text, classifier_cfg, app_config, history)
+        result = classify(text, classifier_cfg, app_config, history)
+        if isinstance(result, tuple):
+            decision, reason = result
+            model, elapsed_ms, raw = "", 0.0, reason
+        else:
+            decision, reason = result.decision, result.reason
+            model, elapsed_ms, raw = result.model, result.elapsed_ms, result.raw
 
         if cache_seconds > 0 and decision is not None:
             with self._cache_lock:
-                self._cache[key] = (now, decision, reason)
+                self._cache[key] = (now, decision, reason, model, raw)
                 if len(self._cache) > 512:
                     # Keep the cache bounded; a long-lived bot can otherwise
                     # accumulate one entry per unique message forever.
@@ -239,57 +250,111 @@ class ThinkingGatePlugin(Plugin):
                                     key=lambda item: item[1][0])[:128]
                     for old_key, _ in oldest:
                         self._cache.pop(old_key, None)
-        return decision, reason
+        return decision, reason, "llm", model, elapsed_ms, raw
+
+    def _log_enabled(self) -> bool:
+        return (as_bool(self._cfg.get("log_decisions"), True)
+                or as_bool(self._cfg.get("debug"), False))
+
+    def _log_decision(self, *, source: str, need: Optional[bool], reason: str,
+                      text: str, platform: Optional[str], session: Any,
+                      model: str = "", elapsed_ms: float = 0.0, raw: str = "",
+                      params: Any = None) -> None:
+        if not self._log_enabled():
+            return
+        label = (_i18n_t("thinking_gate_need", "需要思考") if need
+                 else _i18n_t("thinking_gate_no_need", "不需要思考"))
+        if need is None:
+            policy = str(self._cfg.get("on_error") or "disabled").strip().lower()
+            label = _i18n_t("thinking_gate_log_fallback",
+                            "判定失败→按 on_error={0} 处理", policy)
+        umo = str(getattr(session, "umo", "") or "-")
+        preview = " ".join(str(text or "").split())[:80]
+        param_preview = json.dumps(params, ensure_ascii=False)[:200] \
+            if params else "inherit"
+        log.info(
+            _i18n_t(
+                "thinking_gate_decision_log",
+                "决策[{source}] {label} | 消息={preview!r} | 理由={reason} "
+                "| 模型={model} 耗时={elapsed:.0f}ms | 平台={platform} "
+                "会话={umo} | 注入参数={params}",
+                source=source, label=label, preview=preview, reason=reason,
+                model=model or "-", elapsed=elapsed_ms,
+                platform=platform or "-", umo=umo, params=param_preview))
+        if raw and (as_bool(self._cfg.get("log_raw_response"), False)
+                    or as_bool(self._cfg.get("debug"), False)):
+            log.info(_i18n_t("thinking_gate_raw_log", "判定模型原始返回: {0}"),
+                     raw.strip()[:1000])
 
     def _on_before_request(self, messages: Any = None, message: str = "",
                            platform: Optional[str] = None,
                            session: Any = None, **_kwargs):
         """Return extra request-body params, or ``None`` to leave defaults."""
+        text = str(message or "").strip() or _last_user_text(messages).strip()
         try:
-            return self._decide(messages, message, session)
-        except Exception:
+            return self._decide(messages, message, session, platform=platform)
+        except Exception as exc:
             log.exception(_i18n_t("thinking_gate_decide_failed",
                                   "深度思考判定失败，按 on_error 策略处理"))
-            return self._error_candidates()
+            params = self._error_candidates()
+            self._log_decision(
+                source="exception", need=None, reason=str(exc), text=text,
+                platform=platform, session=session, params=params)
+            return params
 
-    def _decide(self, messages: Any, message: str, session: Any):
-        if not as_bool(self._cfg.get("enabled"), True):
-            return None
-        if not self._core_enabled():
-            return None
-
+    def _decide(self, messages: Any, message: str, session: Any,
+                platform: Optional[str] = None):
         text = str(message or "").strip() or _last_user_text(messages).strip()
+        if not as_bool(self._cfg.get("enabled"), True) or not self._core_enabled():
+            if self._log_enabled():
+                switch = ("plugin" if not as_bool(self._cfg.get("enabled"), True)
+                          else "core deep_thinking.enabled")
+                log.info(_i18n_t(
+                    "thinking_gate_skip_switch",
+                    "跳过判定：{0} 未开启（消息={1!r}）",
+                    switch, " ".join(text.split())[:80]))
+            return None
         if not text:
             return None
 
+        model, elapsed_ms, raw = "", 0.0, ""
         if _matches(self._cfg.get("always_think_patterns"), text):
-            need, reason = True, _i18n_t("thinking_gate_force_on",
-                                         "命中 always_think_patterns")
+            need, reason, source = True, _i18n_t(
+                "thinking_gate_force_on", "命中 always_think_patterns"), "rule"
         elif _matches(self._cfg.get("never_think_patterns"), text):
-            need, reason = False, _i18n_t("thinking_gate_force_off",
-                                          "命中 never_think_patterns")
+            need, reason, source = False, _i18n_t(
+                "thinking_gate_force_off", "命中 never_think_patterns"), "rule"
         else:
             min_chars = int(self._cfg.get("min_chars") or 0)
             if min_chars and len(text) < min_chars:
-                need, reason = False, _i18n_t(
+                need, reason, source = False, _i18n_t(
                     "thinking_gate_too_short",
-                    "消息短于 min_chars，直接不思考")
+                    "消息短于 min_chars，直接不思考"), "min_chars"
             else:
-                need, reason = self._classify(text, session)
+                need, reason, source, model, elapsed_ms, raw = self._classify(
+                    text, session)
+                if need is not None and raw:
+                    reason = extract_reason(raw) or reason
 
         if need is None:
+            params = self._error_candidates()
             log.warning(_i18n_t("thinking_gate_failed",
                                 "判定失败，沿用 on_error 策略: %s"), reason)
-            return self._error_candidates()
-
-        if as_bool(self._cfg.get("debug"), False):
-            label = (_i18n_t("thinking_gate_need", "需要思考")
-                     if need else _i18n_t("thinking_gate_no_need", "不需要思考"))
-            log.info("thinking_gate: %s (%s) platform=%s reason=%s",
-                     label, text[:40].replace("\n", " "), platform or "-", reason)
+            self._log_decision(
+                source=source, need=None, reason=reason, text=text,
+                platform=platform, session=session, model=model,
+                elapsed_ms=elapsed_ms, raw=raw, params=params)
+            return params
 
         if need:
-            return self._param_candidates(True)
-        if not as_bool(self._cfg.get("disable_when_not_needed"), True):
-            return None
-        return self._param_candidates(False)
+            params = self._param_candidates(True)
+        elif as_bool(self._cfg.get("disable_when_not_needed"), True):
+            params = self._param_candidates(False)
+        else:
+            params = None
+
+        self._log_decision(
+            source=source, need=need, reason=reason, text=text,
+            platform=platform, session=session, model=model,
+            elapsed_ms=elapsed_ms, raw=raw, params=params)
+        return params

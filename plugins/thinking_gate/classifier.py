@@ -10,7 +10,8 @@ _i18n_t = _i18n_make_t("thinking_gate")
 
 import json
 import re
-from typing import Any, Dict, List, Optional, Tuple
+import time
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import requests
 
@@ -114,6 +115,52 @@ def _post(url: str, headers: Dict[str, str], payload: Dict[str, Any],
     return resp
 
 
+def _json_candidates(raw: str) -> List[str]:
+    text = _FENCE.sub("", str(raw or "").strip()).strip()
+    if not text:
+        return []
+    candidates: List[str] = []
+    start, end = text.find("{"), text.rfind("}")
+    if start != -1 and end > start:
+        candidates.append(text[start:end + 1])
+    candidates.append(text)
+    return candidates
+
+
+def extract_reason(raw: str) -> str:
+    """Pull the model's own ``reason`` field out of its JSON answer, if any."""
+    for candidate in _json_candidates(raw):
+        try:
+            data = json.loads(candidate)
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            value = data.get("reason")
+            if value is not None and str(value).strip():
+                return str(value).strip()
+    return ""
+
+
+class ClassifyResult:
+    """``(need_thinking, reason)`` plus raw response / timing for logging.
+
+    Iterates as the historical 2-tuple so ``decision, reason = classify(...)``
+    keeps working for callers and tests that unpack two values.
+    """
+
+    def __init__(self, decision: Optional[bool], reason: str,
+                 raw: str = "", model: str = "", elapsed_ms: float = 0.0):
+        self.decision = decision
+        self.reason = reason
+        self.raw = raw
+        self.model = model
+        self.elapsed_ms = elapsed_ms
+
+    def __iter__(self) -> Iterator[Any]:
+        yield self.decision
+        yield self.reason
+
+
 def parse_decision(raw: str) -> Optional[bool]:
     """Parse ``{"need_thinking": bool}`` from a model answer.
 
@@ -121,15 +168,7 @@ def parse_decision(raw: str) -> Optional[bool]:
     object inside prose/code fences. Returns ``None`` when the answer cannot be
     understood, so the caller can apply its ``on_error`` policy.
     """
-    text = _FENCE.sub("", str(raw or "").strip()).strip()
-    if not text:
-        return None
-    candidates: List[str] = []
-    start, end = text.find("{"), text.rfind("}")
-    if start != -1 and end > start:
-        candidates.append(text[start:end + 1])
-    candidates.append(text)
-    for candidate in candidates:
+    for candidate in _json_candidates(raw):
         try:
             data = json.loads(candidate)
         except Exception:
@@ -154,17 +193,19 @@ def parse_decision(raw: str) -> Optional[bool]:
 
 
 def classify(message: str, config: Dict[str, Any], app_config: Any = None,
-             history: Optional[List[Any]] = None) -> Tuple[Optional[bool], str]:
-    """Return ``(need_thinking, reason)``; ``None`` means the call failed."""
+             history: Optional[List[Any]] = None) -> ClassifyResult:
+    """Return a :class:`ClassifyResult` (unpacks as ``(need, reason)``)."""
+    started = time.monotonic()
     message = str(message or "").strip()
     if not message:
-        return False, _i18n_t("thinking_gate_empty_message", "空消息，不需要思考")
+        return ClassifyResult(
+            False, _i18n_t("thinking_gate_empty_message", "空消息，不需要思考"))
 
     base_url, api_key, model = _credentials(config, app_config)
     if not base_url or not model:
-        return None, _i18n_t(
+        return ClassifyResult(None, _i18n_t(
             "thinking_gate_no_classifier_model",
-            "未配置判定模型，也没有可用的 summary_model")
+            "未配置判定模型，也没有可用的 summary_model"), model=model)
 
     max_input = int(config.get("max_input_chars") or 0) or 4000
     text = message if len(message) <= max_input else message[:max_input] + "…"
@@ -211,26 +252,42 @@ def classify(message: str, config: Dict[str, Any], app_config: Any = None,
     try:
         resp = _post(url, headers, payload, timeout)
     except Exception as exc:
-        return None, _i18n_t("thinking_gate_classifier_request_failed",
-                             "判定请求失败：{0}", exc)
+        elapsed_ms = (time.monotonic() - started) * 1000
+        return ClassifyResult(
+            None,
+            _i18n_t("thinking_gate_classifier_request_failed",
+                    "判定请求失败：{0}", exc),
+            model=model, elapsed_ms=elapsed_ms)
 
+    elapsed_ms = (time.monotonic() - started) * 1000
     if resp.status_code >= 400:
-        return None, _i18n_t(
-            "thinking_gate_classifier_http_error",
-            "判定失败 HTTP {0}: {1}", resp.status_code,
-            (getattr(resp, "text", "") or "")[:300])
+        body = (getattr(resp, "text", "") or "")[:500]
+        return ClassifyResult(
+            None,
+            _i18n_t("thinking_gate_classifier_http_error",
+                    "判定失败 HTTP {0}: {1}", resp.status_code, body[:300]),
+            raw=body, model=model, elapsed_ms=elapsed_ms)
 
     try:
         data = resp.json()
         choices = data.get("choices") or [{}]
         content = str((choices[0].get("message") or {}).get("content") or "")
     except Exception as exc:
-        return None, _i18n_t("thinking_gate_classifier_bad_response",
-                             "判定返回无法解析：{0}", exc)
+        body = (getattr(resp, "text", "") or "")[:500]
+        return ClassifyResult(
+            None,
+            _i18n_t("thinking_gate_classifier_bad_response",
+                    "判定返回无法解析：{0}", exc),
+            raw=body, model=model, elapsed_ms=elapsed_ms)
 
     decision = parse_decision(content)
     if decision is None:
-        return None, _i18n_t("thinking_gate_classifier_unclear",
-                             "判定结果不是有效 JSON：{0}",
-                             content.strip()[:200])
-    return decision, content.strip()[:300]
+        return ClassifyResult(
+            None,
+            _i18n_t("thinking_gate_classifier_unclear",
+                    "判定结果不是有效 JSON：{0}", content.strip()[:200]),
+            raw=content, model=model, elapsed_ms=elapsed_ms)
+    model_reason = extract_reason(content)
+    return ClassifyResult(
+        decision, model_reason or content.strip()[:300],
+        raw=content, model=model, elapsed_ms=elapsed_ms)

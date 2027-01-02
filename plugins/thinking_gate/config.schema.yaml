@@ -20,7 +20,17 @@ fields:
   debug:
     type: boolean
     default: false
-    description: 在日志里打印每次判定结果和理由。
+    description: 调试模式：额外打印判定模型原始返回，并强制开启决策日志。
+  log_decisions:
+    type: boolean
+    default: true
+    description: |
+      每次决策都在 INFO 日志打印一条记录：判定来源（llm/cache/rule/min_chars）、
+      是否思考、模型理由、模型名、耗时、最终注入的思考参数。
+  log_raw_response:
+    type: boolean
+    default: false
+    description: 在决策日志后额外打印判定模型返回的原始 JSON 全文。
 
   min_chars:
     type: integer
@@ -149,6 +159,12 @@ config_ui:
           type: switch
           label: 深度思考可开关
           help: 还需要 config.json 的 deep_thinking.enabled 为 true。
+        - key: log_decisions
+          type: switch
+          label: 记录决策日志
+        - key: log_raw_response
+          type: switch
+          label: 打印模型原始 JSON
         - key: debug
           type: switch
           label: 调试日志

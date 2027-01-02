@@ -90,6 +90,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
             # before part 3, so synthesis can start while the model writes.
             # A gateway that ignores stream falls back to the blocking request.
             "stream": True,
+            # Attach the effective persona (active profile's persona first,
+            # falling back to global main_model persona per field) so the
+            # rewrite matches the character's voice.  Prompts without
+            # ``{persona}`` get a persona block prepended automatically.
+            "include_persona": True,
             # Let the rewrite model think before answering.  Reasoning models
             # spend seconds on ``reasoning_content`` first, and *nothing* is
             # spoken until the visible answer starts - so this stays off unless
@@ -124,6 +129,23 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
                 "只输出一个 JSON 字符串数组，例如 [\"第一段。\", \"第二段。\"]，"
                 "不要代码块、不要注释、不要任何解释。"
             ),
+            # Let the rewrite model say *how* each part should be read.  The
+            # answer becomes a JSON array of {"text", "direction"} objects
+            # and every part's direction is sent as the instruction of the
+            # speech provider (Doubao / StepFun stepaudio-2.5, 3 / OpenAI
+            # gpt-4o understand it; the others ignore it).  Uses its own
+            # prompt so the string-array path above stays untouched.
+            "direction": False,
+            "direction_prompt": (
+                "请把上面的朗读稿按自然的语气停顿分成 1~{max_segments} 段，"
+                "每段是一句或几句完整的话，单段不超过 {segment_chars} 个字。\n"
+                "同时为每一段写一句朗读指导：用中文描述这一段的情绪、语气和语速，"
+                "例如「开心地、语速稍快」「温柔地放轻声音」「惊讶地抬高音调」，"
+                "要贴合原文的情绪，不要复述朗读稿本身。\n"
+                "只输出一个 JSON 数组，每个元素是一个对象，"
+                "形如 [{\"text\": \"第一段。\", \"direction\": \"平静地叙述\"}]，"
+                "不要代码块、不要注释、不要任何解释。"
+            ),
         },
         "direct": {
             # Hard cap for the no-LLM mode (0 = no extra limit).
@@ -141,8 +163,48 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
     # skipped when its required settings are empty, so leaving several empty is
     # the normal state.
     "providers": {
-        "order": ["deepseek", "stepfun", "openai", "openai_compatible",
+        "order": ["doubao_v3", "doubao", "deepseek", "stepfun", "openai", "openai_compatible",
                   "gpt_sovits", "local"],
+        "doubao_v3": {
+            "enabled": True,
+            # Seed-TTS 3.0: the voice id goes into the URL path.  Leave empty
+            # to use the documented endpoint; a template containing
+            # ``{voice_id}`` is honoured as well.
+            "base_url": "",
+            # Empty reuses ARK_API_KEY.
+            "api_key": "",
+            # Vivi 3.0; any voice from the Seed-TTS 3.0 voice list works.
+            "speaker": "multi_female_vv_v3_uranus_bigtts",
+            "language": "auto",
+            "format": "mp3",
+            "sample_rate": 24000,
+            "speed": 1.0,
+            "volume": 1.0,
+            "instruction": "",
+            "extra": {},
+            "audio_extra": {},
+            "timeout": 120.0,
+        },
+        "doubao": {
+            "enabled": True,
+            # Ark Agent Plan dedicated HTTP endpoint; regular Ark/voice URLs
+            # use different credentials and must not be substituted here.
+            "base_url": "https://openspeech.bytedance.com/api/v3/plan/tts/unidirectional",
+            # Empty reuses ARK_API_KEY or an /api/plan/ chat-model key.
+            "api_key": "",
+            "resource_id": "seed-tts-2.0",
+            # Vivi 2.0 supports Chinese, Japanese and automatic multilingual input.
+            "speaker": "zh_female_vv_uranus_bigtts",
+            "language": "auto",
+            "format": "mp3",
+            "sample_rate": 24000,
+            "speed": 1.0,
+            "volume": 1.0,
+            "instruction": "",
+            "extra": {},
+            "audio_extra": {},
+            "timeout": 120.0,
+        },
         "deepseek": {
             "enabled": True,
             "base_url": "https://api.deepseek.com",
@@ -274,6 +336,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {  # i18n: keep
         "sample_rate": 24000,
         "convert_mp3": True,
         "mp3_bitrate": "64k",
+        # Minimum lead-in silence (ms) prepended to every segment: TTS engines
+        # often start at ~1 ms, which players cut off while opening the output.
+        "leading_silence_ms": 120,
         # Long scripts are split into several voice messages.
         "split_chars": 170,
         "max_voices": 3,

@@ -114,22 +114,32 @@ class ImageGenPlugin(Plugin):
         tool_registry.register(ToolDef(
             name="generate_image",
             description=(
-                _i18n_t("image_gen_caa1609da2", "根据文字提示词创作图片（文生图），或基于已有图片修改（图生图，"
-                "需模型支持）。返回生成结果：在 QQ 会话中会直接发图；在 WebUI "
-                "中会返回一段 Markdown 图片链接，你必须把该 Markdown 原样放进"
-                "回复里发送给用户。")
+                _i18n_t("image_gen_66774270a7", "根据文字提示词创作图片（文生图），或传入 image（本地路径、http(s) 链接或 data URI）"
+                "修改已有图片（图生图，需模型支持）。生成的图片始终保存到本地 "
+                "data/plugin_data/image_gen/images/；在 QQ 会话中直接发图，在 WebUI "
+                "中会返回 Markdown 图片链接，你必须把该 Markdown 原样放进回复里发送给用户。")
             ),
             parameters={"type": "object", "properties": {
                 "prompt": {
                     "type": "string",
-                    "description": _i18n_t("image_gen_262378938b", "描述想要画出的画面的提示词"),
+                    "description": _i18n_t("image_gen_aac1bae404", "描述想要画出的画面或修改要求（图生图时说明怎么改）"),
+                },
+                "image": {
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "array", "items": {"type": "string"}},
+                    ],
+                    "description": _i18n_t(
+                        "image_gen_3c81c2f164",
+                        "参考图（图生图，需模型支持）：本地图片路径、http(s) 图片链接或 data URI；"
+                        "也可传数组做多图参考。本地路径会自动转成 base64 发送。",
+                    ),
                 },
                 "model": {
                     "type": "string",
                     "description": (
-                        _i18n_t("image_gen_0092f43009", "可选，覆盖默认模型。可用 list_image_models 查询当前接口"
-                        "支持的模型。常见：doubao-seedream-5-0-flash-260915、"
-                        "doubao-seedream-5-0-260128、doubao-seedream-5-0-pro-260628")
+                        _i18n_t("image_gen_a410191571", "可选，覆盖默认模型。图生图需选用支持编辑的模型"
+                        "（如 doubao-seedream 系列）。可用 list_image_models 查询支持的模型。")
                     ),
                 },
                 "negative_prompt": {
@@ -283,8 +293,7 @@ class ImageGenPlugin(Plugin):
             except Exception as exc:
                 log.warning(_i18n_t("image_gen_44b1f6d3ef", "file_share 托管失败，回退: %s"), exc)
 
-        if source_url:
-            return {"kind": "url", "text": f"![]({source_url})"}
+        # 图片已经落盘；没有 file_share 时优先返回本地路径，而不是会过期的远程 URL。
         return {"kind": "path", "text": str(path)}
 
     def _run(self, prompt: str, model: Optional[str] = None,
@@ -295,7 +304,13 @@ class ImageGenPlugin(Plugin):
         for key, value in defaults.items():
             merged.setdefault(key, value)
 
-        data = client.generate(prompt, model=model, **merged)
+        input_cfg = self._cfg.get('input', {}) or {}
+        try:
+            max_input_bytes = int(input_cfg.get('max_bytes', 20971520) or 0)
+        except (TypeError, ValueError):
+            max_input_bytes = 20971520
+        data = client.generate(prompt, model=model,
+                               max_input_bytes=max_input_bytes, **merged)
 
         delivery = self._cfg.get('delivery', {}) or {}
         max_bytes = int(delivery.get('max_bytes', 0) or 0)
@@ -447,9 +462,9 @@ class ImageGenPlugin(Plugin):
                        num_inference_steps: Optional[int] = None,
                        guidance_scale: Optional[float] = None,
                        cfg: Optional[float] = None,
-                       image: Optional[str] = None,
-                       image2: Optional[str] = None,
-                       image3: Optional[str] = None) -> str:
+                       image: Any = None,
+                       image2: Any = None,
+                       image3: Any = None) -> str:
         try:
             outcome = self._run(
                 prompt, model=model,
@@ -489,6 +504,11 @@ class ImageGenPlugin(Plugin):
         if markdown:
             lines.append(_i18n_t("image_gen_1771e776a2", "请把下面这些行原样放进你的回复发送给用户："))
             lines.extend(markdown)
+
+        saved_paths = [r["path"] for r in ok if r.get("path")]
+        if saved_paths:
+            lines.append(_i18n_t("image_gen_aa1d161449", "本地保存路径："))
+            lines.extend(f"- {p}" for p in saved_paths)
 
         if outcome.get("seed") is not None:
             lines.append(f"(seed: {outcome['seed']})")

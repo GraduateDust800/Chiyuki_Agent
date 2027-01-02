@@ -27,6 +27,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # 也必须为 true，两个开关同时打开才会启用判定。
     "enabled": True,
     "debug": False,
+    # 每次决策都在 INFO 日志里打印来源、理由、耗时和注入参数（默认开启）。
+    "log_decisions": True,
+    # 额外打印判定模型返回的原始 JSON 全文。
+    "log_raw_response": False,
 
     # ------------------------------------------------------------ classifier
     "classifier": {

@@ -34,6 +34,10 @@ log = get_logger("tts")
 # Set while a turn already sent a voice message through the tool, so the
 # automatic trigger does not read its own "已发送" confirmation aloud.
 _SPOKEN = contextvars.ContextVar("tts_spoken", default=False)
+# Effective persona snapshot travelling with a TTS job (works across
+# worker threads that re-bind the ContextVar before iterating/speaking).
+_PERSONA_CONTEXT: contextvars.ContextVar[Optional[Dict[str, Any]]] = \
+    contextvars.ContextVar("tts_persona", default=None)
 
 # Emitted by the QQ adapter once a reply has been *completely* delivered (every
 # text bubble is gone).  The automatic voice waits for it instead of using a
@@ -277,8 +281,8 @@ class TTSPlugin(Plugin):
     def _provider_order(self) -> List[str]:
         cfg = self._config or {}
         providers = cfg.get("providers") or {}
-        order = providers.get("order") or ["deepseek", "stepfun", "openai",
-                                           "gpt_sovits",
+        order = providers.get("order") or ["doubao_v3", "doubao", "deepseek", "stepfun",
+                                           "openai", "gpt_sovits",
                                            "openai_compatible", "local"]
         return [str(item) for item in order]
 
@@ -306,7 +310,8 @@ class TTSPlugin(Plugin):
     # ------------------------------------------------------------------ text
 
     def _segments_for(self, text: str, language: str = "",
-                      force_mode: Optional[str] = None) -> List[str]:
+                      force_mode: Optional[str] = None,
+                      persona: Optional[Dict[str, Any]] = None) -> List[str]:
         """Turn a reply into the parts that become individual voice messages.
 
         ``llm`` mode asks the rewrite model for a JSON array (semantic split);
@@ -318,10 +323,11 @@ class TTSPlugin(Plugin):
         waits for the whole script before returning.
         """
         return list(self._iter_segments(text, language=language,
-                                        force_mode=force_mode))
+                                        force_mode=force_mode, persona=persona))
 
     def _iter_segments(self, text: str, language: str = "",
-                       force_mode: Optional[str] = None):
+                       force_mode: Optional[str] = None,
+                       persona: Optional[Dict[str, Any]] = None):
         """Yield the voice parts, as soon as each one is known.
 
         In ``llm`` mode with ``text.llm.stream`` on, the rewrite answer is read
@@ -352,11 +358,15 @@ class TTSPlugin(Plugin):
             if language:
                 local_cfg = json.loads(json.dumps(cfg))
                 local_cfg.setdefault("text", {})["target_language"] = language
+            persona_info = (persona if persona is not None
+                            else (_PERSONA_CONTEXT.get()
+                                  or self._persona_snapshot()))
             produced = False
             try:
                 pieces = llm.iter_segments(
                     local_cfg, cleaned, self._app_config(),
-                    stream=bool(llm_cfg.get("stream", True)))
+                    stream=bool(llm_cfg.get("stream", True)),
+                    persona=persona_info)
                 for chunk in textlib.stream_segments(
                         pieces, max_chars=split_chars, max_segments=max_voices,
                         min_chars=int(llm_cfg.get("min_segment_chars") or 4),
@@ -392,24 +402,193 @@ class TTSPlugin(Plugin):
         return "".join(self._segments_for(text, language=language,
                                           force_mode=force_mode))
 
+    def _iter_segments_with_persona(self, text: str, language: str,
+                                     force_mode: Optional[str],
+                                     persona_info: Dict[str, Any]):
+        """Iterate ``_iter_segments`` with the persona ContextVar bound.
+
+        Keeps the legacy 3-argument ``_iter_segments(text, language,
+        force_mode)`` call shape so overrides/mocks of it keep working.
+        """
+        token = _PERSONA_CONTEXT.set(persona_info)
+        try:
+            yield from self._iter_segments(text, language=language,
+                                           force_mode=force_mode)
+        finally:
+            _PERSONA_CONTEXT.reset(token)
+
     def _app_config(self) -> Any:
         return getattr(self._ctx, "app_config", None) if self._ctx else None
 
+    @staticmethod
+    def _global_persona_config(main_cfg: Any, main_client: Any = None) -> tuple:
+        """Current global ``(character_id, system_prompt, model)``.
+
+        Live ``main_client`` wins when a session is around. Without a session
+        (e.g. the WebUI speaker HTTP worker), read ``config.json`` fresh because
+        switching the active persona hot-updates the client and file without
+        rewriting the startup ``AppConfig`` object.
+        """
+        cid = str(getattr(main_client, "character_id", "") or "")
+        prompt = str(getattr(main_client, "system_prompt", "") or "")
+        model = str(getattr(main_client, "model", "") or "")
+        if main_client is None:
+            try:
+                from src.personas import _read_core
+                cfg_main = _read_core().get("main_model") or {}
+                if isinstance(cfg_main, dict):
+                    cid = str(cfg_main.get("character_id") or cid)
+                    prompt = str(cfg_main.get("system_prompt") or prompt)
+                    model = str(cfg_main.get("model") or model)
+            except Exception:
+                pass
+        if not cid:
+            cid = str(getattr(main_cfg, "character_id", "") or "")
+        if not prompt:
+            prompt = str(getattr(main_cfg, "system_prompt", "") or "")
+        if not model:
+            model = str(getattr(main_cfg, "model", "") or "")
+        return cid, prompt, model
+
+    def _persona_snapshot(self, chat: Any = None, umo: str = "",
+                          session: Any = None) -> Dict[str, Any]:
+        """Resolve the effective persona (profile override, else global) now.
+
+        Captured before background worker threads start because ContextVars
+        (active session / profile / mode / workspace) do not cross threads.
+        The returned ``system_prompt`` already has persona placeholders such as
+        ``{CHARACTER_ID}`` / ``{TIME}`` rendered, matching ``ChatSession``.
+
+        ``session`` may be handed in explicitly (the WebUI speaker worker has
+        no turn context); it is only used when nothing is bound.
+        """
+        from src import session_context
+        from src.prompt_placeholders import build_context, render_prompt
+
+        session = session or session_context.get_active_session()
+        profile = session_context.get_active_profile()
+        if profile is None and session is not None:
+            profile = getattr(session, "_profile", None)
+
+        resolved_umo = str(umo or (getattr(session, "umo", "") if session else "") or "")
+        if not resolved_umo and chat is not None:
+            key = str(getattr(chat, "key", "") or "")
+            if key:
+                resolved_umo = key if key.startswith("qq:") else f"qq:{key}"
+        pm = getattr(self._ctx, "profile_manager", None) if self._ctx else None
+        routed = None
+        if pm is not None and resolved_umo:
+            try:
+                routed = pm.resolve(resolved_umo)
+            except Exception:
+                routed = None
+        if routed is not None:
+            # The routing table is the source of truth: a session object that
+            # is not inside a turn may still hold the profile it resolved on
+            # its previous turn, before the admin re-routed the chat.
+            profile = routed
+
+        main_cfg = getattr(self._app_config(), "main_model", None)
+        main_client = getattr(session, "main_client", None) if session else None
+        global_cid, global_prompt, global_model = self._global_persona_config(
+            main_cfg, main_client)
+        character_id = global_cid
+        raw_prompt = global_prompt
+        persona_raw = getattr(profile, "persona", None) if profile is not None else None
+        if isinstance(persona_raw, dict):
+            character_id = str(persona_raw.get("character_id") or character_id)
+            raw_prompt = str(persona_raw.get("system_prompt") or raw_prompt)
+
+        if routed is None and session is not None \
+                and callable(getattr(session, "_active_persona", None)):
+            # No routing answer (no profile manager / unknown UMO): let the
+            # session speak for itself.
+            try:
+                character_id, raw_prompt = session._active_persona()
+            except Exception:
+                pass
+        character_id = str(character_id or "")
+        raw_prompt = str(raw_prompt or "")
+
+        model_name = global_model
+        if session is not None:
+            try:
+                model_name = str(session._effective_main_client().model or model_name)
+            except Exception:
+                model_name = str(getattr(main_client, "model", "") or model_name)
+        mode = (getattr(session, "_mode", None) if session is not None
+                else session_context.get_active_mode())
+        bot_name = str(getattr(profile, "bot_name", "") or "") if profile is not None else ""
+        workspace = str(getattr(session, "_workspace", "") or "") if session is not None else ""
+        if not workspace:
+            try:
+                from src.workspace import current_workspace
+                workspace = str(current_workspace() or "")
+            except Exception:
+                workspace = ""
+        ph_context = build_context(
+            character_id=character_id,
+            bot_name=bot_name,
+            model=model_name,
+            mode=str(getattr(mode, "id", "") or "") if mode is not None else "",
+            mode_name=str(getattr(mode, "name", "") or "") if mode is not None else "",
+            workspace=workspace,
+        )
+
+        renderer = getattr(session, "_render_persona", None) if session is not None else None
+        rendered = ""
+        if callable(renderer):
+            try:
+                rendered = str(renderer(raw_prompt, character_id) or "")
+            except Exception:
+                rendered = ""
+        if not rendered and raw_prompt:
+            rendered = render_prompt(raw_prompt, ph_context)
+
+        return {
+            "character_id": character_id,
+            "system_prompt": rendered,
+            # Stable cache fingerprint (clock tokens in ``system_prompt`` would
+            # otherwise invalidate the script cache on every single second).
+            "raw_system_prompt": raw_prompt,
+            "profile_id": str(getattr(profile, "id", "") or "") if profile is not None else "",
+            "context": ph_context,
+        }
+
+    @staticmethod
+    def _persona_cache_part(persona: Optional[Dict[str, Any]]) -> str:
+        if not isinstance(persona, dict):
+            return ""
+        raw = persona.get("raw_system_prompt")
+        if raw is None:
+            raw = persona.get("system_prompt")
+        return "\x00".join((
+            str(persona.get("profile_id") or ""),
+            str(persona.get("character_id") or ""),
+            str(raw or ""),
+        ))
+
     # ----------------------------------------------------------------- audio
 
-    def _cache_key(self, script: str, language: str = "") -> str:
+    def _cache_key(self, script: str, language: str = "",
+                   instruction: str = "") -> str:
         providers = (self._ensure_config().get("providers") or {})
         voices = []
         for name in providers.get("order") or []:
             cfg = providers.get(name) or {}
             # Everything that changes the audio must change the key: a new
             # voice, model, format, acting direction or speed has to miss the
-            # cache instead of replaying the previous take.
-            voices.append("|".join(str(cfg.get(key) or "") for key in
-                                   ("voice", "voice_id", "model", "format",
-                                    "response_format", "instruction",
-                                    "instructions", "speed", "volume")))
-        raw = "\n".join([script, language, ";;".join(voices)])
+            # cache instead of replaying the previous take.  The per-part
+            # direction from the rewrite model (``text.llm.direction``) joins
+            # the key as well: the same words read differently are another take.
+            voices.append(name + ":" + "|".join(
+                str(cfg.get(key) or "") for key in
+                ("voice", "voice_id", "speaker", "model", "model_id",
+                 "language", "format", "response_format", "instruction",
+                 "instructions", "speed", "volume")))
+        lead_ms = int(((self._ensure_config().get("audio") or {}).get("leading_silence_ms") or 0))
+        raw = "\n".join(["v2", f"lead={lead_ms}", script, language,
+                         ";;".join(voices + [str(instruction or "")])])
         return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:20]
 
     def _cache_lookup(self, key: str) -> Optional[Path]:
@@ -457,12 +636,15 @@ class TTSPlugin(Plugin):
 
     def _synthesize(self, script: str, tag: str = "speech",
                     language: str = "",
-                    should_stop: Optional[Any] = None) -> tuple:
+                    should_stop: Optional[Any] = None,
+                    instruction: str = "") -> tuple:
         from . import audio as audiolib, providers
+        from .text import direction_of
 
         cfg = self._ensure_config()
         audio_cfg = cfg.get("audio") or {}
-        key = self._cache_key(script, language)
+        direction = str(instruction or "").strip() or direction_of(script)
+        key = self._cache_key(script, language, direction)
         cached = self._cache_lookup(key)
         if cached is not None:
             log.debug(_i18n_t("tts_4291fdd218", "TTS 命中缓存: %s"), cached)
@@ -471,7 +653,16 @@ class TTSPlugin(Plugin):
         raw, provider = providers.synthesize(
             cfg, script, tmp_dir, self._app_config(),
             out_name=f"{tag}_{key[:8]}", debug=bool(cfg.get("debug")),
-            should_stop=should_stop)
+            should_stop=should_stop, instruction=direction)
+        # Pad lead-in silence before caching/transcoding so every downstream
+        # player (QQ SILK, WebUI MP3/WAV) keeps its first syllable.  Runs on
+        # cache misses; cached files already carry the lead-in.
+        lead_ms = int(audio_cfg.get("leading_silence_ms", 120) or 0)
+        if lead_ms > 0:
+            try:
+                raw = audiolib.ensure_leading_silence(raw, lead_ms)
+            except Exception as exc:
+                log.debug("TTS 前导静音补齐失败（忽略）: %s", exc)
         stored = self._cache_store(key, raw)
         # Keep a playable copy around even when the cache is disabled.
         if bool(audio_cfg.get("convert_mp3", True)) and stored.suffix != ".mp3":
@@ -579,7 +770,8 @@ class TTSPlugin(Plugin):
 
     def speak(self, text: str, language: str = "",
               force_mode: Optional[str] = None,
-              chat: Any = None) -> Dict[str, Any]:
+              chat: Any = None,
+              persona: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Synthesize ``text`` and deliver it; returns a result dict."""
         if not self._enabled():
             return {"success": False, "error": _i18n_t("tts_49657a3ced", "语音合成插件未启用")}
@@ -592,13 +784,21 @@ class TTSPlugin(Plugin):
             chat = adapter.current_chat()
         use_qq = bool(chat is not None and (cfg.get("delivery") or {}).get("qq", True))
         bitrate = str(audio_cfg.get("mp3_bitrate") or "64k")
-        segments = self._iter_segments(text, language=language,
-                                       force_mode=force_mode)
+        persona_info = (persona if persona is not None
+                        else (_PERSONA_CONTEXT.get()
+                              or self._persona_snapshot(chat=chat)))
+        segments = self._iter_segments_with_persona(
+            text, language, force_mode, persona_info)
 
         def deliver(index: int, chunk: str, path: Path, provider: str,
                     record: Optional[Path]) -> Dict[str, Any]:
+            from .text import direction_of
+
             item: Dict[str, Any] = {"provider": provider, "file": str(path),
                                     "chars": len(chunk)}
+            direction = direction_of(chunk)
+            if direction:
+                item["direction"] = direction
             if use_qq:
                 item["sent"] = self._send_qq_voice(adapter, chat, record)
                 if not item["sent"]:
@@ -713,22 +913,64 @@ class TTSPlugin(Plugin):
     def _web_cfg(self) -> Dict[str, Any]:
         return self._ensure_config().get("web") or {}
 
+    def _include_persona(self) -> bool:
+        llm_cfg = (self._ensure_config().get("text") or {}).get("llm") or {}
+        value = llm_cfg.get("include_persona", True)
+        if isinstance(value, str):
+            return value.strip().lower() not in ("", "0", "false", "no", "off", "disabled")
+        return bool(value)
+
     def _web_mode(self) -> str:
         """``follow`` defers to ``text.mode``; anything else is forced."""
         mode = str(self._web_cfg().get("mode") or "follow").lower()
         return mode if mode in ("llm", "direct") else ""
 
+    def _web_session(self, session_id: str) -> Any:
+        """The WebUI ``ChatSession`` behind a speaker click, if it is loaded."""
+        sid = str(session_id or "").strip()
+        if not sid:
+            return None
+        plugin = self._find_plugin("web_ui")
+        manager = getattr(plugin, "_session_manager", None) if plugin is not None else None
+        getter = getattr(manager, "get_session", None)
+        if not callable(getter):
+            return None
+        try:
+            return getter(sid)
+        except Exception:
+            return None
+
+    def _web_persona(self, session_id: str = "", umo: str = "") -> Dict[str, Any]:
+        """Persona for a WebUI speaker click.
+
+        The HTTP worker runs outside any turn, so the page names the session it
+        is looking at.  That UMO resolves the session's configuration profile
+        (independent persona) and falls back to the global persona, exactly
+        like the QQ path does for a chat.
+        """
+        sid = str(session_id or "").strip()
+        resolved = str(umo or "").strip()
+        if not resolved and sid:
+            resolved = f"web:session:{sid}"
+        return self._persona_snapshot(umo=resolved, session=self._web_session(sid))
+
     def _segments_cached(self, text: str, language: str = "",
-                         force_mode: Optional[str] = None) -> List[str]:
+                         force_mode: Optional[str] = None,
+                         persona: Optional[Dict[str, Any]] = None) -> List[str]:
+        persona_info = (persona if persona is not None
+                        else self._persona_snapshot())
+        cache_persona = (self._persona_cache_part(persona_info)
+                         if self._include_persona() else "")
         key = hashlib.sha1(
-            f"{force_mode or ''}\x00{language}\x00{text}".encode("utf-8")
+            f"{force_mode or ''}\x00{language}\x00{cache_persona}\x00{text}".encode("utf-8")
         ).hexdigest()
         with self._lock:
             cached = self._script_cache.get(key)
         if cached is not None:
             return list(cached)
         segments = self._segments_for(text, language=language,
-                                      force_mode=force_mode)
+                                      force_mode=force_mode,
+                                      persona=persona_info)
         with self._lock:
             if len(self._script_cache) > 64:
                 self._script_cache.clear()
@@ -736,15 +978,20 @@ class TTSPlugin(Plugin):
         return segments
 
     def _iter_segments_cached(self, text: str, language: str = "",
-                              force_mode: Optional[str] = None):
+                              force_mode: Optional[str] = None,
+                              persona: Optional[Dict[str, Any]] = None):
         """Streaming twin of :meth:`_segments_cached`.
 
         A cached script is replayed instantly; otherwise the parts are yielded
         as they arrive and cached once the producer is done.  Clicking the
         speaker twice therefore still pays for a single rewrite.
         """
+        persona_info = (persona if persona is not None
+                        else self._persona_snapshot())
+        cache_persona = (self._persona_cache_part(persona_info)
+                         if self._include_persona() else "")
         key = hashlib.sha1(
-            f"{force_mode or ''}\x00{language}\x00{text}".encode("utf-8")
+            f"{force_mode or ''}\x00{language}\x00{cache_persona}\x00{text}".encode("utf-8")
         ).hexdigest()
         with self._lock:
             cached = self._script_cache.get(key)
@@ -753,8 +1000,8 @@ class TTSPlugin(Plugin):
                 yield chunk
             return
         parts: List[str] = []
-        for chunk in self._iter_segments(text, language=language,
-                                         force_mode=force_mode):
+        for chunk in self._iter_segments_with_persona(
+                text, language, force_mode, persona_info):
             parts.append(chunk)
             yield chunk
         with self._lock:
@@ -813,9 +1060,15 @@ class TTSPlugin(Plugin):
         return None
 
     def web_speak(self, text: str = "", mode: str = "", language: str = "",
-                  **_kwargs) -> Dict[str, Any]:
-        """Synthesize ``text`` for the WebUI speaker button; returns URLs."""
+                  umo: str = "", session_id: str = "", **_kwargs) -> Dict[str, Any]:
+        """Synthesize ``text`` for the WebUI speaker button; returns URLs.
+
+        ``session_id`` (the chat the page is showing) selects the persona the
+        rewrite is told to imitate: the session's profile persona when it has
+        one, otherwise the global persona.
+        """
         from . import audio as audiolib
+        from .text import direction_of
 
         raw = str(text or "").strip()
         if not raw:
@@ -831,7 +1084,8 @@ class TTSPlugin(Plugin):
             force = self._web_mode()
         lang = str(language or web.get("language") or "")
         segments = self._segments_cached(raw, language=lang,
-                                         force_mode=force or None)
+                                         force_mode=force or None,
+                                         persona=self._web_persona(session_id, umo))
         script = "".join(segments)
         if not script:
             return {"success": False,
@@ -861,7 +1115,8 @@ class TTSPlugin(Plugin):
             if url:
                 urls.append(url)
             items.append({"url": url, "file": str(playable),
-                          "provider": provider, "chars": len(chunk)})
+                          "provider": provider, "chars": len(chunk),
+                          "direction": direction_of(chunk)})
         if not urls:
             return {"success": False,
                     "error": _i18n_t("tts_76a4a5006e", "语音文件生成失败，无法播放")}
@@ -884,8 +1139,12 @@ class TTSPlugin(Plugin):
                     self._web_sessions.pop(token, None)
 
     def web_speak_stream(self, text: str = "", mode: str = "",
-                         language: str = "", **_kwargs) -> Dict[str, Any]:
-        """Start a streaming synthesis; returns a poll token immediately."""
+                         language: str = "", umo: str = "",
+                         session_id: str = "", **_kwargs) -> Dict[str, Any]:
+        """Start a streaming synthesis; returns a poll token immediately.
+
+        ``session_id`` picks the persona the same way :meth:`web_speak` does.
+        """
         raw = str(text or "").strip()
         if not raw:
             return {"success": False,
@@ -906,7 +1165,8 @@ class TTSPlugin(Plugin):
         with self._lock:
             self._web_sessions[token] = session
         threading.Thread(target=self._web_stream_worker,
-                         args=(session, raw, force or None, lang),
+                         args=(session, raw, force or None, lang,
+                               self._web_persona(session_id, umo)),
                          name="tts-web", daemon=True).start()
         return {"success": True, "token": token, "stream": True}
 
@@ -939,8 +1199,10 @@ class TTSPlugin(Plugin):
         return {"success": True}
 
     def _web_stream_worker(self, session: Dict[str, Any], text: str,
-                           force_mode: Optional[str], language: str) -> None:
+                           force_mode: Optional[str], language: str,
+                           persona: Optional[Dict[str, Any]] = None) -> None:
         from . import audio as audiolib, providers
+        from .text import direction_of
 
         cfg = self._ensure_config()
         audio_cfg = cfg.get("audio") or {}
@@ -948,7 +1210,8 @@ class TTSPlugin(Plugin):
         index = 0
         try:
             for chunk in self._iter_segments_cached(
-                    text, language=language, force_mode=force_mode):
+                    text, language=language, force_mode=force_mode,
+                    persona=persona):
                 if session.get("cancel"):
                     break
                 try:
@@ -975,7 +1238,8 @@ class TTSPlugin(Plugin):
                     session["items"].append({"index": index, "url": url,
                                              "file": str(playable),
                                              "provider": provider,
-                                             "chars": len(chunk)})
+                                             "chars": len(chunk),
+                                             "direction": direction_of(chunk)})
                     session["script"] = str(session["script"]) + chunk
                 index += 1
         except Exception as exc:
@@ -1018,14 +1282,18 @@ class TTSPlugin(Plugin):
             chat = adapter.current_chat() if adapter is not None else None
             if chat is None:
                 return
+            # Capture inside the turn's bound context: the auto-speak worker
+            # (and ``reply_sent`` / timer threads) runs after the turn unbinds.
+            persona_info = self._persona_snapshot(chat=chat)
             if self._waits_for_reply_sent(adapter, trigger):
                 # The voice must come *after* the text, so the job waits for
                 # the adapter to report the reply as fully sent.
-                self._queue_after_reply(chat, answer_text, trigger)
+                self._queue_after_reply(chat, answer_text, trigger, persona_info)
                 return
             delay = float(trigger.get("delay") or 0)
             worker = threading.Thread(
-                target=self._auto_speak, args=(chat, answer_text, delay),
+                target=self._run_auto_speak,
+                args=(chat, answer_text, delay, persona_info),
                 name="tts-auto", daemon=True)
             worker.start()
         except Exception:
@@ -1047,10 +1315,12 @@ class TTSPlugin(Plugin):
         return getattr(adapter, "REPLY_SENT_HOOK", "") == REPLY_SENT_HOOK
 
     def _queue_after_reply(self, chat: Any, text: str,
-                           trigger: Dict[str, Any]) -> None:
+                           trigger: Dict[str, Any],
+                           persona: Optional[Dict[str, Any]] = None) -> None:
         key = str(getattr(chat, "key", "") or "")
         timeout = float(trigger.get("reply_timeout", 20.0) or 0)
         job: Dict[str, Any] = {"chat": chat, "text": text, "timer": None,
+                               "persona": persona,
                                "queued_at": time.monotonic()}
         if timeout > 0:
             timer = threading.Timer(timeout, self._after_reply_timeout,
@@ -1157,9 +1427,18 @@ class TTSPlugin(Plugin):
         log.debug(_i18n_t("tts_after_reply_released",
                           "文字已发完（%s），%.1f 秒后发语音"), source, delay)
         worker = threading.Thread(
-            target=self._auto_speak, args=(chat, text, delay),
+            target=self._run_auto_speak,
+            args=(chat, text, delay, job.get("persona")),
             name="tts-auto", daemon=True)
         worker.start()
+
+    def _run_auto_speak(self, chat: Any, text: str, delay: float,
+                        persona_info: Optional[Dict[str, Any]]) -> None:
+        token = _PERSONA_CONTEXT.set(persona_info)
+        try:
+            self._auto_speak(chat, text, delay)
+        finally:
+            _PERSONA_CONTEXT.reset(token)
 
     def _auto_speak(self, chat: Any, answer: str, delay: float) -> None:
         try:
@@ -1244,6 +1523,23 @@ class TTSPlugin(Plugin):
             _i18n_t("tts_c30cad0e6b", "  自动朗读: {0}", (auto_label)),
             _i18n_t("tts_6aab941839", "  缓存: {0}", (cache_label)),
         ]
+        llm_cfg = text_cfg.get("llm") or {}
+        if str(text_cfg.get("mode") or "llm") == "llm" and llm_cfg.get("segments", True):
+            from .providers import supports_instruction
+
+            direction_on = llm_cfg.get("direction", False)
+            if isinstance(direction_on, str):
+                direction_on = direction_on.strip().lower() in (
+                    "1", "true", "yes", "on", "enabled")
+            if direction_on:
+                able = [name for name in self._provider_order()
+                        if supports_instruction(name)]
+                lines.append(_i18n_t("tts_status_direction_dynamic",
+                                     "  语气指导: 由改写模型逐段给出（{0}）",
+                                     ", ".join(able) or "-"))
+            else:
+                lines.append(_i18n_t("tts_status_direction_static",
+                                     "  语气指导: 使用服务商的固定设置"))
         stepfun = (cfg.get("providers") or {}).get("stepfun") or {}
         if isinstance(stepfun, dict) and str(stepfun.get("voice") or "").strip():
             lines.append(_i18n_t(

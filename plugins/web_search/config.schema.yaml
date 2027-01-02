@@ -1,13 +1,14 @@
 title: 网页搜索
 description: |
-  用 Playwright 打开必应/百度/搜狗的结果页，抓取标题、真实 URL 与摘要。
+  混合网页搜索：Exa 语义检索为主，Playwright 抓取百度兜底。
 
-  和「直接解析结果页链接」的做法不同，这里会把百度的 ``/link?url=``、
-  必应的 ``/ck/a?`` 之类跳转地址解析成最终网址，所以模型拿到的是能直接引用
-  的真实来源；跨引擎结果会去重，同一域名默认最多保留两条。
-
-  被反爬拦下时会自动换下一个引擎：``auto`` 按 engines 的顺序依次尝试，
-  够用就收工，不够才继续问下一个。
+  实测在自动化/机房 IP 下，Bing 等 SERP 经常降级为只匹配首词的泛首页，调超时、
+  headless 或引擎顺序无法根治，搜狗则几乎必弹验证码，因此默认只用 [exa, baidu]。
+  ``auto`` 先用 Exa（正文高亮、无需浏览器），再对候选逐条做加权词覆盖率、特异词
+  命中、首页/聚合页惩罚与时效重排，不达标的结果直接丢弃而不凑满条数；结果不足
+  或限流时才用百度补位。百度结果会先剔除推广位（data-tuiguang / cmatchid /
+  「广告」角标 / 点击追踪链接），解析出真实域名后再按 ``baidu_blocked_domains``
+  过滤百家号、知道、文库、短视频/笔记站、文档农场等低质站点。
 
 fields:
   enabled:
@@ -15,17 +16,84 @@ fields:
     default: true
     description: 是否注册 web_search 工具。
 
+  default_source:
+    type: string
+    default: auto
+    description: 调用方没有指定引擎时使用的引擎：auto / exa / baidu。
+
+  engines:
+    type: array
+    items: {type: string}
+    default: [exa, baidu]
+    description: |
+      auto 模式的引擎列表。默认 [exa, baidu]：先用 Exa，合格结果不足
+      min_results_to_stop 条时再调用百度补位。bing / sogou 实现仍保留，可手动
+      填入，但前者在机房 IP 下降级严重、后者几乎必弹验证码，不建议。
+
+  candidate_pool_size:
+    type: integer
+    default: 10
+    description: 每个引擎检索的候选池大小（大于最终返回条数，供过滤重排挑选），建议 8-15。
+
+  min_results_to_stop:
+    type: integer
+    default: 3
+    description: auto 模式下首选引擎（默认 Exa）拿到至少这么多条合格结果时，不再启动浏览器补位。
+
+  min_item_relevance:
+    type: number
+    default: 0.2
+    description: 单条结果最低相关度门槛（加权词覆盖率，0~1）。调高更严格但可能返回更少条数。
+
+  exa_mcp_url:
+    type: string
+    default: "https://mcp.exa.ai/mcp"
+    description: Exa MCP 地址，一般无需修改。
+
+  exa_api_key:
+    type: string
+    default: ""
+    description: |
+      可选 Exa API Key。免费 MCP 共享额度在批量搜索时可能限流；到 exa.ai 注册免费账号
+      拿独立 Key 填入后可显著减少限流，留空则走免费共享额度。
+
+  exa_timeout:
+    type: integer
+    default: 25
+    description: 单次 Exa 请求超时（秒）。
+
+  exa_max_retries:
+    type: integer
+    default: 2
+    description: Exa 遇到限流时的额外重试次数（指数退避），重试仍失败会自动降级到百度。
+
+  exa_retry_backoff_s:
+    type: number
+    default: 2.0
+    description: Exa 限流重试的基础等待秒数（第 n 次重试等待 backoff * n 秒）。
+
+  snippet_max_chars:
+    type: integer
+    default: 700
+    description: 每条结果交给模型的摘要最大字数（内部打分会用完整正文高亮，不受此截断影响）。
+
+  domain_boosts:
+    type: object
+    default: {}
+    description: |
+      自定义站点加权表，值为正数提权、负数降权，例如 {"wiki.archlinux.org": 0.2, "csdn.net": -0.1}。
+
+  headless:
+    type: boolean
+    default: true
+    description: 抓取引擎浏览器无头模式。关掉会弹出可见窗口，一般只在排查验证码时开。
+
   browser_type:
     type: string
     default: chromium
     description: |
       Playwright 引擎：chromium / firefox / webkit。填显示名（如 "Google Chrome"）
       也能识别，会自动归一化成对应内核。
-
-  headless:
-    type: boolean
-    default: true
-    description: 无头模式。关掉会弹出可见浏览器窗口，方便排查被拦截的问题。
 
   browser_executable_path:
     type: string
@@ -41,20 +109,6 @@ fields:
       浏览器用户数据目录；留空使用 plugins/browser_data/web_search_<引擎>。
       保留这个目录可以让 Cookie 复用，减少验证码出现的概率。
 
-  default_source:
-    type: string
-    default: auto
-    description: |
-      调用方没有指定引擎时使用的引擎：auto / bing / baidu / sogou。
-
-  engines:
-    type: array
-    items: {type: string}
-    default: [bing, baidu, sogou]
-    description: |
-      auto 模式下的尝试顺序。先必应（结果质量最稳），再百度（中文覆盖好），
-      最后搜狗（最容易弹验证码，只当兜底）。
-
   search_timeout:
     type: integer
     default: 15000
@@ -69,8 +123,9 @@ fields:
     type: boolean
     default: true
     description: |
-      是否把跳转链接解析成真实 URL。关掉会快一点，但百度/搜狗的结果会变成
-      baidu.com/link?url=... 这类跳转地址，模型无法判断来源。
+      是否把百度的跳转链接解析成真实 URL。关掉会快一点，但百度的结果会变成
+      baidu.com/link?url=... 这类跳转地址，模型无法判断来源，也无法按域名屏蔽
+      低质站点；开着时解析失败的跳转链接会被直接丢弃。
 
   redirect_timeout:
     type: number
@@ -86,13 +141,77 @@ fields:
     type: array
     items: {type: string}
     default: []
+    description: 不想看到的站点，填域名即可（子域名一并命中），对所有引擎生效，例如 ["csdn.net"]。
+
+  baidu_blocked_domains:
+    type: array
+    items: {type: string}
+    default:
+      # 百度自家：广告投放 / 点击追踪 / 统计
+      - ad.baidu.com
+      - e.baidu.com
+      - tuiguang.baidu.com
+      - hm.baidu.com
+      - pos.baidu.com
+      - cpro.baidu.com
+      - nsclick.baidu.com
+      - eclick.baidu.com
+      - adclick.baidu.com
+      - sclick.baidu.com
+      - b2b.baidu.com
+      - trust.baidu.com
+      - koubei.baidu.com
+      # 百度自家：低质 UGC / 聚合卡片落地页
+      - zhidao.baidu.com
+      - jingyan.baidu.com
+      - wenku.baidu.com
+      - tieba.baidu.com
+      - baijiahao.baidu.com
+      - mbd.baidu.com
+      - aiqicha.baidu.com
+      - health.baidu.com
+      - youjia.baidu.com
+      - news.baidu.com
+      - video.baidu.com
+      - haokan.baidu.com
+      - image.baidu.com
+      - map.baidu.com
+      - baiducontent.com
+      - comate.baidu.com
+      # 短视频 / 笔记 / 视频站：网页端没有正文
+      - douyin.com
+      - kuaishou.com
+      - xiaohongshu.com
+      - ixigua.com
+      - v.youku.com
+      - jianshu.com
+      # 文档农场 / 范文站 / 付费下载页
+      - download.csdn.net
+      - 360doc.com
+      - docin.com
+      - doc88.com
+      - book118.com
+      - renrendoc.com
+      - taodocs.com
+      - docsou.com
+      - doc.mbalib.com
+      - diyifanwen.com
+      - oh100.com
+      - ruiwen.com
+      - xuexila.com
+      - yjbys.com
+      - cnfla.com
+      - 7139.com
     description: |
-      不想看到的站点，填域名即可（子域名一并命中），例如 ["csdn.net"]。
+      只作用于百度结果的屏蔽表（子域名一并命中），不影响 Exa 的结果。默认已包含
+      百度自家广告/点击追踪域名、百家号/知道/经验/文库/贴吧等低质聚合页、抖音/
+      小红书/快手等没有正文的站点和常见文档农场。想保留某类站点（例如需要百度知道
+      的回答）就从列表里删掉对应域名；想再屏蔽别的站直接追加即可。
 
   cache_ttl:
     type: number
     default: 300
-    description: 同一 query + 引擎 + 条数的结果缓存秒数；0 表示不缓存。
+    description: 同一 query + 引擎 + 条数的缓存秒数；0 表示不缓存。保留缓存可减少 Exa 免费额度消耗。
 
   max_results_limit:
     type: integer
@@ -101,51 +220,83 @@ fields:
 
 config_ui:
   title: 网页搜索
-  subtitle: 必应 / 百度 / 搜狗，返回真实链接
+  subtitle: Exa 语义检索 + 逐条相关性重排（百度兜底，已过滤广告与低质站点）
   icon: 🔍
   layout: sections
   columns: 2
   sections:
-    - title: 开关
+    - title: 开关与引擎
       icon: 🔘
       fields:
         - key: enabled
           type: switch
           label: 启用 web_search 工具
-        - key: headless
-          type: switch
-          label: 无头模式
-    - title: 引擎
-      icon: 🌐
-      fields:
         - key: default_source
           type: select
           label: 默认引擎
           options:
-            - {value: auto, label: 自动（多引擎互补）}
-            - {value: bing, label: 必应}
-            - {value: baidu, label: 百度}
-            - {value: sogou, label: 搜狗}
+            - {value: auto, label: 自动（Exa 优先，百度兜底）}
+            - {value: exa, label: 仅 Exa 语义检索}
+            - {value: baidu, label: 仅百度}
         - key: engines
           type: tags
-          label: auto 尝试顺序
+          label: auto 引擎列表
           width: full
-        - key: resolve_redirects
-          type: switch
-          label: 解析跳转链接
+        - key: candidate_pool_size
+          type: number
+          label: 候选池大小
+        - key: min_results_to_stop
+          type: number
+          label: 提前收工最少条数
+        - key: min_item_relevance
+          type: number
+          label: 单条相关度门槛
         - key: max_per_domain
           type: number
           label: 单域名上限
         - key: max_results_limit
           type: number
-          label: 结果条数上限
+          label: 返回条数上限
         - key: blocked_domains
           type: tags
-          label: 屏蔽域名
+          label: 屏蔽域名（所有引擎）
           width: full
-    - title: 浏览器
+        - key: baidu_blocked_domains
+          type: tags
+          label: 百度额外屏蔽（广告 / 百家号 / 知道 / 文库 / 短视频 / 文档农场）
+          width: full
+    - title: Exa 语义搜索
+      icon: ✨
+      fields:
+        - key: exa_api_key
+          type: password
+          label: Exa API Key（可选）
+          placeholder: 留空使用免费共享 MCP 额度
+          width: full
+        - key: exa_timeout
+          type: number
+          label: Exa 超时
+          unit: 秒
+        - key: exa_max_retries
+          type: number
+          label: 限流额外重试次数
+        - key: exa_retry_backoff_s
+          type: number
+          label: 重试退避基数
+          unit: 秒
+        - key: snippet_max_chars
+          type: number
+          label: 摘要最大字数
+        - key: exa_mcp_url
+          type: text
+          label: Exa MCP 地址
+          width: full
+    - title: 浏览器抓取（百度兜底用）
       icon: 🧭
       fields:
+        - key: headless
+          type: switch
+          label: 无头模式
         - key: browser_type
           type: select
           label: 内核
@@ -163,9 +314,9 @@ config_ui:
           label: 用户数据目录
           placeholder: 留空使用 plugins/browser_data/web_search_<引擎>
           width: full
-    - title: 超时与缓存
-      icon: ⏱️
-      fields:
+        - key: resolve_redirects
+          type: switch
+          label: 解析跳转链接
         - key: search_timeout
           type: number
           label: 页面加载超时

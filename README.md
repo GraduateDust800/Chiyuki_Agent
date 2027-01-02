@@ -21,7 +21,7 @@
 - **推理过程可视化**：长思考被按段落切分，由独立的「摘要模型」实时总结成 `## Step N` 步骤，边思考边输出。
 - **工具调用**：AI 可在对话中调用插件注册的工具，自动循环执行直到产出最终回答。
 - **按需加载工具**：参考 Cherry Studio 的 `shouldDefer` / `tool_search`，按 token 预算决定哪些工具的 schema 延迟暴露，模型用 `load_tools` 检索后再加载——省下每轮的固定开销，工具集再大也不至于把上下文撑满。
-- **联网检索**：`web_search` 走必应/百度/搜狗并返回可引用的真实 URL（自动解析跳转、跨引擎去重、识别被限流时返回的无关结果），`fetch_url` 打开网页并转成 Markdown。
+- **联网检索**：`web_search` 默认以 Exa 语义检索为主（无需浏览器，返回正文高亮与发布日期），配逐条相关性过滤重排，结果不足或限流时再用百度补位并解析真实 URL（百度结果已剔除推广位、聚合卡片，并按 `baidu_blocked_domains` 屏蔽百家号/知道/文库/短视频/文档农场等低质站点）；`fetch_url` 打开网页并转成 Markdown。免费 Exa MCP 批量搜索偶发限流时可在 `web_search` 配置填 `exa_api_key`。可用 `scripts/eval_web_search.py`（数据集 `scripts/web_search_benchmark.json`）实测 Precision@5。
 - **插件系统**：八种扩展点（工具、斜杠命令、事件钩子、上下文注入、系统提示注入、CLI 参数、定时回调、执行模式），支持运行时启用 / 禁用 / 重载，不必重启进程。
 - **多前端、多工作区**：CLI 与多个 WebUI 会话可并发运行在不同目录（`ContextVar` 隔离）；QQ 默认给每个群、每个私聊一个独立工作区（参考 AstrBot）。
 - **可视化管理面板**：仪表盘、会话、工作区、插件、模型、人格、配置档案、记忆、账号，以及系统控制（一键重启 / 停止 / 查看日志）。
@@ -106,7 +106,7 @@ Chiyuki_Agent/
 - Python ≥ 3.11（`.python-version` 指定 3.13）
 - [uv](https://github.com/astral-sh/uv)（推荐，用于依赖管理与部署）
 - Node.js ≥ 20 + npm（用来构建 WebUI 前端；`setup.sh` 会自动拉取前端源码并构建。不构建时 WebUI 回退到内置的旧版静态界面）
-- 可选：Playwright Chromium（`fetch_url` / `web_search` 插件需要）
+- 可选：Playwright Chromium（`fetch_url` 及 `web_search` 的浏览器兜底引擎需要；Exa 检索不需要浏览器）
 
 ## 🚀 快速开始
 
@@ -204,7 +204,7 @@ uv run python main.py --web --no-web-auth               # 关闭登录（仅建�
 | `qq_adapter` | OneBot v11 群聊接入（决策模型、静默、黑白名单、独立工作区） |
 | `long_term_memory` | 原子记忆 + 向量检索 + 分层原话档案 |
 | `knowledge_base` / `skills` | 知识库与技能包，各带独立管理页 |
-| `image_gen` / `web_images` | 文生图 / 图片搜索 |
+| `image_gen` / `web_images` | 文生图 / 图生图（本地路径或 URL 参考图）/ 图片搜索 |
 | `tts` / `voice_recognition` | 语音合成（GPT-SoVITS、StepFun 等）与语音转写 |
 | `bilibili` | B站搜索、评论、字幕、弹幕与视频 / 音频下载 |
 | `file_share` | 文件分享页，以及 QQ 里 HTML 产物的截图投递 |

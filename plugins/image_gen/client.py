@@ -8,8 +8,11 @@ from __future__ import annotations
 from src.i18n import make_t as _i18n_make_t
 _i18n_t = _i18n_make_t("image_gen")
 
+import base64
 import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -41,10 +44,86 @@ _OPTIONAL_FIELDS = (
     "num_inference_steps",
     "guidance_scale",
     "cfg",
-    "image",
     "image2",
     "image3",
 )
+
+_DEFAULT_MAX_INPUT_BYTES = 20 * 1024 * 1024
+_MIME_BY_SUFFIX = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+}
+
+
+def _guess_mime(data: bytes, suffix: str = "") -> str:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data.startswith(b"BM"):
+        return "image/bmp"
+    return _MIME_BY_SUFFIX.get(suffix.lower(), "image/png")
+
+
+def resolve_image_ref(value: Any,
+                      max_bytes: int = _DEFAULT_MAX_INPUT_BYTES) -> str:
+    """Turn one image reference into an API-ready URL or ``data:`` URI.
+
+    ``http(s)://`` URLs and ``data:`` URIs pass through unchanged; local paths
+    (including ``file://`` URIs and ``~``) are read from disk and base64-encoded.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        raise ImageGenError(
+            _i18n_t("image_gen_e200ff517e", "参考图不存在或不是文件：{0}", (raw or "(empty)")))
+    if raw.startswith(("http://", "https://")):
+        return raw
+    if raw.startswith("data:"):
+        header, sep, payload = raw.partition(",")
+        if not sep or not payload.strip() or ";base64" not in header.lower():
+            raise ImageGenError(_i18n_t(
+                "image_gen_886bb692d6",
+                "参考图 data URI 格式无效（缺少 base64 数据）。",
+            ))
+        return raw
+
+    path_str = raw
+    if raw.lower().startswith("file://"):
+        parsed = urlsplit(raw)
+        path_str = unquote(parsed.path or "")
+        if parsed.netloc and parsed.netloc != "localhost":
+            path_str = f"//{parsed.netloc}{path_str}"
+    path = Path(path_str).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    if not path.is_file():
+        raise ImageGenError(
+            _i18n_t("image_gen_e200ff517e", "参考图不存在或不是文件：{0}", (path_str)))
+    try:
+        size = path.stat().st_size
+        if max_bytes and size > max_bytes:
+            raise ImageGenError(_i18n_t(
+                "image_gen_1a7e12de36",
+                "参考图超过大小上限（{0} 字节 > {1} 字节）：{2}",
+                (size, max_bytes, path_str),
+            ))
+        data = path.read_bytes()
+    except ImageGenError:
+        raise
+    except OSError as exc:
+        raise ImageGenError(
+            _i18n_t("image_gen_e185557fb2", "读取参考图失败：{0}", (f"{path_str}: {exc}")))
+    mime = _guess_mime(data, path.suffix)
+    encoded = base64.b64encode(data).decode("ascii")
+    return f"data:{mime};base64,{encoded}"
 
 
 def _extract_detail(response: httpx.Response) -> str:
@@ -84,7 +163,8 @@ class ImageClient:
                 or "ark.cn-beijing" in base)
 
     def generate(self, prompt: str, model: Optional[str] = None,
-                 image: Optional[List[Any]] = None,
+                 image: Any = None,
+                 max_input_bytes: int = _DEFAULT_MAX_INPUT_BYTES,
                  **overrides: Any) -> Dict[str, Any]:
         if not self.api_key:
             raise ImageGenError(
@@ -101,11 +181,25 @@ class ImageClient:
         }
         pending = dict(overrides)
         # Image-to-image: Ark (doubao-seedream) takes ``image`` as a list of
-        # public URLs or ``data:`` URIs. Raw base64 without the data-uri prefix
-        # is rejected with InvalidParameter, so callers must pass either a URL
-        # or an already-prefixed data URI.
-        if image:
-            payload["image"] = [str(item) for item in image if str(item or "").strip()]
+        # public URLs or ``data:`` URIs. Local paths are converted to data URIs
+        # here; passing a single string (instead of a list) is also accepted.
+        if image is None:
+            raw_images: List[Any] = []
+        elif isinstance(image, (list, tuple, set)):
+            raw_images = list(image)
+        else:
+            raw_images = [image]
+        refs = [
+            resolve_image_ref(item, max_bytes=max_input_bytes)
+            for item in raw_images
+            if item is not None and str(item).strip()
+        ]
+        if refs:
+            payload["image"] = refs
+        for slot in ("image2", "image3"):
+            if pending.get(slot):
+                pending[slot] = resolve_image_ref(
+                    pending[slot], max_bytes=max_input_bytes)
         if self._uses_size_field(target_model):
             # Translate the shared ``image_size`` parameter to Ark's ``size``.
             requested = pending.get("size") or pending.get("image_size")

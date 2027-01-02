@@ -1,8 +1,8 @@
 """语音识别插件：把 QQ 用户发送的语音转成文本再交给 LLM。
 
 - 音频预处理：QQ 的 SILK v3 语音先用 ``pilk`` 本地解码成 WAV，再送 ASR；
-- ASR 后端：OpenAI 兼容 ``/v1/audio/transcriptions``（默认，如 SiliconFlow /
-  OpenAI），或本地 faster-whisper，可在配置切换；
+- ASR 后端：火山方舟 Agent Plan 豆包 ASR 2.0、OpenAI 兼容
+  ``/v1/audio/transcriptions``（如 SiliconFlow / OpenAI），或本地 faster-whisper；
 - 以 QQ 适配器为前置：适配器解析 ``record`` 段后发出 ``qq:transcribe`` 钩子，
   本插件返回转写文本，适配器把 ``[语音]`` 就地替换为 ``[语音：文本]``；
 - 提供 ``/asr <文件或URL>`` 命令与 ``transcribe_audio`` 工具用于手动转写。
@@ -25,7 +25,7 @@ log = get_logger("voice_recognition")
 
 class VoiceRecognitionPlugin(Plugin):
     name = "voice_recognition"
-    description = _i18n_t("voice_recognition_7a73465ddb", "语音识别：QQ 语音转文本（OpenAI 兼容 / 本地 faster-whisper）")
+    description = _i18n_t("voice_recognition_7a73465ddb", "语音识别：QQ 语音转文本（豆包 / OpenAI 兼容 / 本地 faster-whisper）")
     help_icon = "🎙️"
     help_title = _i18n_t("voice_recognition_df3dd6abf4", "语音识别")
 

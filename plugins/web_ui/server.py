@@ -173,12 +173,6 @@ def _sent_files_from_parts(parts: List[dict]) -> List[dict]:
     return files
 
 
-def _resolve_avatar_path(value):
-    if value.startswith(("http://", "https://", "data:")):
-        return value
-    return f"/avatars/{value.lstrip('/')}"
-
-
 MAX_AVATAR_BYTES = web_accounts.MAX_AVATAR_BYTES
 
 _AVATAR_SIGNATURES = (
@@ -187,6 +181,12 @@ _AVATAR_SIGNATURES = (
     (b"GIF87a", ".gif", "image/gif"),
     (b"GIF89a", ".gif", "image/gif"),
 )
+
+# AI avatar lives alongside account avatars (not in the plugin config file)
+# and is edited from the WebUI profile dialog. The stem is not a valid account
+# uid (underscore) so it can never collide with a user's ``<uid>.<ext>``.
+AI_AVATAR_STEM = "ai_avatar"
+_AI_AVATAR_META = "ai_avatar.json"
 
 
 def _detect_avatar_type(data: bytes) -> Optional[Tuple[str, str]]:
@@ -205,6 +205,109 @@ def _detect_avatar_type(data: bytes) -> Optional[Tuple[str, str]]:
     return None
 
 
+def _ai_avatar_meta_path(avatars_dir: Path) -> Path:
+    return avatars_dir / _AI_AVATAR_META
+
+
+def _ai_avatar_file(avatars_dir: Path) -> Optional[Path]:
+    """Current AI avatar file on disk, or ``None`` when none is set."""
+    try:
+        meta = json.loads(_ai_avatar_meta_path(avatars_dir).read_text(encoding="utf-8"))
+        name = str(meta.get("filename") or "")
+    except Exception:
+        return None
+    if not name or name.startswith(".") or "/" in name or "\\" in name:
+        return None
+    path = avatars_dir / name
+    try:
+        return path if path.is_file() else None
+    except OSError:
+        return None
+
+
+def _ai_avatar_info(avatars_dir: Path) -> Dict[str, str]:
+    path = _ai_avatar_file(avatars_dir)
+    if path is None:
+        return {"url": "", "updated_at": ""}
+    try:
+        stamp = f"{path.stat().st_mtime_ns}"
+    except OSError:
+        stamp = ""
+    url = f"/api/ai-avatar/image?v={quote(stamp)}" if stamp else "/api/ai-avatar/image"
+    return {"url": url, "updated_at": stamp}
+
+
+def _write_ai_avatar_meta(avatars_dir: Path, filename: str) -> None:
+    avatars_dir.mkdir(parents=True, exist_ok=True)
+    tmp = _ai_avatar_meta_path(avatars_dir).with_suffix(".tmp")
+    tmp.write_text(json.dumps({"filename": filename}, ensure_ascii=False),
+                   encoding="utf-8")
+    tmp.replace(_ai_avatar_meta_path(avatars_dir))
+
+
+def _migrate_legacy_ai_avatar(avatars_dir: Path) -> None:
+    """Import ``avatar.ai`` from the legacy plugin config once.
+
+    A marker file (``ai_avatar.json``) records that migration (or an explicit
+    user deletion) already happened so removing the AI avatar never brings the
+    old config-file image back.
+    """
+    meta_path = _ai_avatar_meta_path(avatars_dir)
+    if meta_path.exists():
+        return
+    filename = ""
+    try:
+        config = json.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.exists() else {}
+        legacy = (config.get("avatar") or {}).get("ai") or {}
+        value = str(legacy.get("value") or "") if legacy.get("type") == "image" else ""
+        # Only local bare filenames under AVATARS_DIR can be migrated.
+        if value and "/" not in value and "\\" not in value \
+                and not value.startswith(("http://", "https://", "data:")):
+            src = AVATARS_DIR / value
+            if src.is_file():
+                data = src.read_bytes()
+                detected = _detect_avatar_type(data)
+                if detected and len(data) <= MAX_AVATAR_BYTES:
+                    avatars_dir.mkdir(parents=True, exist_ok=True)
+                    ext = detected[0]
+                    target = avatars_dir / f"{AI_AVATAR_STEM}{ext}"
+                    tmp = target.with_name(target.name + ".tmp")
+                    tmp.write_bytes(data)
+                    tmp.replace(target)
+                    filename = target.name
+    except Exception as exc:
+        log.warning(f"迁移旧版 AI 头像失败 (legacy AI avatar migration failed): {exc}")
+    _write_ai_avatar_meta(avatars_dir, filename)
+
+
+def _save_ai_avatar(avatars_dir: Path, data: bytes, ext: str) -> Dict[str, str]:
+    avatars_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{AI_AVATAR_STEM}{ext}"
+    target = avatars_dir / filename
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(target)
+    for old in avatars_dir.glob(f"{AI_AVATAR_STEM}.*"):
+        if old.name not in (filename, _AI_AVATAR_META):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    _write_ai_avatar_meta(avatars_dir, filename)
+    return _ai_avatar_info(avatars_dir)
+
+
+def _clear_ai_avatar(avatars_dir: Path) -> Dict[str, str]:
+    for old in avatars_dir.glob(f"{AI_AVATAR_STEM}.*"):
+        if old.name != _AI_AVATAR_META:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    _write_ai_avatar_meta(avatars_dir, "")
+    return _ai_avatar_info(avatars_dir)
+
+
 def _load_web_config():
     if CONFIG_PATH.exists():
         try:
@@ -212,11 +315,8 @@ def _load_web_config():
             # Never ship the account section to the browser: it may contain the
             # registration code, and the frontend has its own auth endpoints.
             config.pop("auth", None)
-            avatars = config.get("avatar", {})
-            for role in ("ai", "user"):
-                avatar = avatars.get(role, {})
-                if avatar.get("type") == "image":
-                    avatar["value"] = _resolve_avatar_path(avatar["value"])
+            # Avatars are managed via account/profile storage, not plugin config.
+            config.pop("avatar", None)
             return config
         except Exception:
             pass
@@ -486,6 +586,7 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
     # ``auth`` decides who may talk to this port; ``_sid_accounts`` remembers
     # which account a socket belongs to so every handler can scope its data.
     auth = AuthManager(auth_config, enabled=auth_enabled)
+    _migrate_legacy_ai_avatar(auth.store.avatars_dir)
     _sid_accounts: Dict[str, dict] = {}
     _sid_lock = threading.Lock()
 
@@ -1512,6 +1613,7 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
     async def auth_status(request: Request):
         account = auth.account_from_request(request)
         payload = auth.status(account)
+        payload["ai_avatar"] = _ai_avatar_info(auth.store.avatars_dir)
         if account:
             auth.note_seen(account.get("uid"))
         return payload
@@ -1678,6 +1780,66 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
         except OSError:
             pass
         return FileResponse(str(path), media_type=media_type, headers=headers)
+
+    # ---------------------------------------------------------- AI avatar
+
+    def _check_ai_avatar_upload(data: bytes):
+        if not data:
+            return JSONResponse(
+                {"success": False, "code": "empty_file",
+                 "error": _i18n_t("web_ui_7e3e2046db", "头像文件为空 (empty avatar)")},
+                status_code=400)
+        if len(data) > MAX_AVATAR_BYTES:
+            return JSONResponse(
+                {"success": False, "code": "avatar_too_large",
+                 "error": _i18n_t("web_ui_72a742601b", "头像不能超过 2 MB (avatar must be <= 2 MB)")},
+                status_code=413)
+        detected = _detect_avatar_type(data)
+        if detected is None:
+            return JSONResponse(
+                {"success": False, "code": "avatar_bad_type",
+                 "error": _i18n_t("web_ui_838862caf0", "仅支持 PNG / JPEG / GIF / WebP "
+                          "(unsupported image type)")},
+                status_code=400)
+        return detected
+
+    @app.get("/api/ai-avatar/image")
+    async def ai_avatar_image(request: Request):
+        """Serve the AI avatar to logged-in users."""
+        if auth.enabled and auth.account_from_request(request) is None:
+            return _auth_error("unauthorized", 401)
+        path = _ai_avatar_file(auth.store.avatars_dir)
+        if path is None:
+            raise HTTPException(status_code=404)
+        media_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        headers = {"Cache-Control": "private, max-age=86400"}
+        try:
+            stat = path.stat()
+            headers["ETag"] = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+        except OSError:
+            pass
+        return FileResponse(str(path), media_type=media_type, headers=headers)
+
+    @app.post("/api/ai-avatar")
+    async def ai_avatar_upload(request: Request, file: UploadFile = File(...)):
+        """Upload a new AI avatar from the profile dialog (shared by all users)."""
+        if auth.account_from_request(request) is None:
+            return _auth_error("unauthorized", 401)
+        data = await file.read(MAX_AVATAR_BYTES + 1)
+        checked = _check_ai_avatar_upload(data)
+        if not isinstance(checked, tuple):
+            return checked
+        info = _save_ai_avatar(auth.store.avatars_dir, data, checked[0])
+        await sio.emit("ai_avatar:updated", {"ai_avatar": info})
+        return {"success": True, "ai_avatar": info}
+
+    @app.delete("/api/ai-avatar")
+    async def ai_avatar_delete(request: Request):
+        if auth.account_from_request(request) is None:
+            return _auth_error("unauthorized", 401)
+        info = _clear_ai_avatar(auth.store.avatars_dir)
+        await sio.emit("ai_avatar:updated", {"ai_avatar": info})
+        return {"success": True, "ai_avatar": info}
 
     @app.get("/api/auth/accounts")
     async def auth_list_accounts(request: Request):
@@ -3721,6 +3883,7 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
             await sio.emit('message:complete', {
                 'session_id': session_id,
                 'stream': stream_answer,
+                'content': outcome.get('answer') or '',
                 'history': s.conversation_history,
                 'versions': _history_version_info(s.conversation_history),
                 'todos': _todo_snapshot(s.workspace),
@@ -4286,6 +4449,7 @@ def create_server(session_manager, host='0.0.0.0', port=8080, no_browser=False,
                 message_count=len([m for m in s.conversation_history if m['role'] == 'user']))
             await sio.emit('message:complete', {
                 'session_id': session_id,
+                'content': final_answer,
                 'history': s.conversation_history,
                 'versions': _history_version_info(s.conversation_history),
                 'todos': _todo_snapshot(s.workspace),

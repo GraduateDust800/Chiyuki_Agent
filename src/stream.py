@@ -99,7 +99,7 @@ class StreamProcessor:
                  callbacks: Optional[Dict[str, Callable]] = None,
                  i18n: Optional[Any] = None,
                  summarize_thinking: bool = True,
-                 thinking_group_size: int = 4,
+                 thinking_group_size: int = 2,
                  thinking_stream: bool = True):
         self.summarizer = summarizer
         self.char_delay = char_delay

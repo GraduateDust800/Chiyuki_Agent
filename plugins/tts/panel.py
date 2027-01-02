@@ -30,7 +30,7 @@ INDEX_FILE = PANEL_DIR / "index.html"
 
 # Provider names the panel knows how to render; anything else found in the
 # config is still listed (order/status) and editable through the raw tab.
-KNOWN_PROVIDERS = ("deepseek", "stepfun", "gpt_sovits", "openai",
+KNOWN_PROVIDERS = ("doubao_v3", "doubao", "deepseek", "stepfun", "gpt_sovits", "openai",
                    "openai_compatible", "local")
 
 

@@ -1090,5 +1090,8 @@
   "ws_remove_confirm": "将“{name}”从工作区列表中移除？文件夹和会话记录都会保留，其会话将移到默认工作区。",
   "ws_rename": "重命名工作区",
   "ws_switched": "已切换工作区",
-  "ws_ungrouped": "未分组"
+  "ws_ungrouped": "未分组",
+  "auth_my_avatar": "我的头像",
+  "auth_ai_avatar": "AI 头像",
+  "auth_ai_avatar_hint": "保存在账号系统中，对所有用户与对话生效。"
 }

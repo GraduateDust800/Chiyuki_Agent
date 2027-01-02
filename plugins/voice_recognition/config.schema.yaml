@@ -4,7 +4,7 @@ fields:
   enabled:
     type: boolean
     default: true
-    description: voice_recognition 插件配置 注意：base_url/api_key 留空时会自动复用 config.json 的 summary_model 端点。 本项目 summary_model 指向 DeepSeek，而 DeepSeek 没有 /v1/audio/transcriptions， 留空会一直 404（"Not Found"），所以这里显式配置一个支持转写服务的端点。 SiliconFlow 的 /v1/audio/transcriptions 只接受它自己托管的模型： FunAudioLLM/SenseVoiceSmall（快、便宜，推荐） Qwen/Qwen3-ASR-1.7B（带标点，需要 WAV 输入）
+    description: '支持火山方舟 Agent Plan 豆包 ASR 2.0（provider: doubao）、OpenAI 兼容转写与本地 faster-whisper。豆包模式复用 Agent Plan 专用 Key；OpenAI 兼容模式需显式配置支持 /audio/transcriptions 的端点。'
   debug:
     type: boolean
     default: false
@@ -39,6 +39,42 @@ fields:
       min_sample_rate:
         type: integer
         default: 16000
+      doubao:
+        type: object
+        fields:
+          ws_url:
+            type: string
+            default: wss://openspeech.bytedance.com/api/v3/plan/sauc/bigmodel_nostream
+          api_key:
+            type: string
+            default: ''
+            description: 留空复用 config.json 的 Agent Plan 专用 Key。
+          resource_id:
+            type: string
+            default: volc.seedasr.sauc.duration
+          model:
+            type: string
+            default: bigmodel
+            description: SAUC 固定为 bigmodel；豆包 ASR 2.0 由 resource_id 选择。
+          segment_ms:
+            type: integer
+            default: 200
+          realtime:
+            type: boolean
+            default: false
+          enable_itn:
+            type: boolean
+            default: true
+          enable_punc:
+            type: boolean
+            default: true
+          enable_ddc:
+            type: boolean
+            default: false
+          timeout:
+            type: number
+            default: 120.0
+        description: 火山方舟 Agent Plan 的豆包流式语音识别 2.0；provider 设为 doubao。
       openai:
         type: object
         fields:

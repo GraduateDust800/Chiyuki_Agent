@@ -241,6 +241,117 @@ class PluginDecisionTest(unittest.TestCase):
         self.assertIn({"core_flag": True}, result)
 
 
+class DecisionLoggingTest(unittest.TestCase):
+    def _plugin(self, **overrides):
+        plugin = thinking_gate.ThinkingGatePlugin()
+        plugin._ctx = SimpleNamespace(
+            app_config=SimpleNamespace(deep_thinking={"enabled": True}))
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["classifier"]["cache_seconds"] = 0
+        cfg.update(overrides)
+        plugin._cfg = cfg
+        return plugin
+
+    def test_llm_decision_logs_reason_model_latency_and_params(self):
+        from thinking_gate.classifier import ClassifyResult
+
+        plugin = self._plugin()
+        result = ClassifyResult(
+            True, "需要多步推理", raw='{"need_thinking": true, "reason": "需要多步推理"}',
+            model="test-flash", elapsed_ms=123.4)
+        with patch.object(thinking_gate, "classify", return_value=result), \
+                patch.object(thinking_gate, "log") as fake_log:
+            plugin._on_before_request(
+                message="证明这个定理", platform="web",
+                session=SimpleNamespace(umo="web:1"))
+        lines = [str(call.args[0]) for call in fake_log.info.call_args_list]
+        joined = "\n".join(lines)
+        self.assertIn("决策[llm]", joined)
+        self.assertIn("需要多步推理", joined)
+        self.assertIn("test-flash", joined)
+        self.assertIn("123ms", joined)
+        self.assertIn("thinking", joined)
+
+    def test_raw_json_only_logged_when_enabled(self):
+        from thinking_gate.classifier import ClassifyResult
+
+        plugin = self._plugin(log_raw_response=False)
+        result = ClassifyResult(False, "闲聊", raw='{"need_thinking": false}',
+                                model="m", elapsed_ms=10)
+        with patch.object(thinking_gate, "classify", return_value=result), \
+                patch.object(thinking_gate, "log") as fake_log:
+            plugin._on_before_request(message="早上好")
+        self.assertFalse(any("原始返回" in str(c.args[0])
+                             for c in fake_log.info.call_args_list))
+
+        plugin._cfg["log_raw_response"] = True
+        with patch.object(thinking_gate, "classify", return_value=result), \
+                patch.object(thinking_gate, "log") as fake_log:
+            plugin._on_before_request(message="早上好")
+        self.assertTrue(any("原始返回" in str(c.args[0])
+                            for c in fake_log.info.call_args_list))
+
+    def test_cache_hit_is_logged_with_cache_source(self):
+        plugin = self._plugin()
+        plugin._cfg["classifier"]["cache_seconds"] = 60
+        with patch.object(thinking_gate, "classify",
+                          return_value=(False, "闲聊")) as mocked, \
+                patch.object(thinking_gate, "log") as fake_log:
+            session = SimpleNamespace(umo="web:1")
+            plugin._on_before_request(message="早上好", session=session)
+            plugin._on_before_request(message="早上好", session=session)
+        self.assertEqual(mocked.call_count, 1)
+        self.assertTrue(any("决策[cache]" in str(c.args[0])
+                            for c in fake_log.info.call_args_list))
+
+    def test_rule_and_error_paths_are_logged(self):
+        plugin = self._plugin(always_think_patterns=["证明"])
+        with patch.object(thinking_gate, "log") as fake_log:
+            plugin._on_before_request(message="请证明它")
+        self.assertTrue(any("决策[rule]" in str(c.args[0])
+                            for c in fake_log.info.call_args_list))
+
+        plugin = self._plugin()
+        with patch.object(thinking_gate, "classify",
+                          return_value=(None, "HTTP 500")), \
+                patch.object(thinking_gate, "log") as fake_log:
+            plugin._on_before_request(message="复杂问题")
+        self.assertTrue(any("on_error=disabled" in str(c.args[0])
+                            for c in fake_log.info.call_args_list))
+
+    def test_log_decisions_false_silences_info_logs(self):
+        plugin = self._plugin(log_decisions=False)
+        with patch.object(thinking_gate, "classify",
+                          return_value=(True, "需要")), \
+                patch.object(thinking_gate, "log") as fake_log:
+            plugin._on_before_request(message="证明它")
+        fake_log.info.assert_not_called()
+
+    def test_classify_extracts_reason_and_keeps_tuple_unpacking(self):
+        from thinking_gate.classifier import classify
+
+        class _Resp:
+            status_code = 200
+            text = ""
+
+            def json(self):
+                return {"choices": [{"message": {
+                    "content": '{"need_thinking": false, "reason": "简单寒暄"}'}}]}
+
+            def close(self):
+                pass
+
+        cfg = copy.deepcopy(DEFAULT_CONFIG)["classifier"]
+        cfg.update({"base_url": "https://api.test/v1", "model": "m"})
+        with patch("thinking_gate.classifier._post", return_value=_Resp()):
+            result = classify("早上好", cfg)
+        decision, reason = result
+        self.assertFalse(decision)
+        self.assertEqual(reason, "简单寒暄")
+        self.assertEqual(result.model, "m")
+        self.assertIn("need_thinking", result.raw)
+
+
 class ChatParamNormalizationTest(unittest.TestCase):
     def test_envelope_and_list_are_flattened(self):
         from src.chat import ChatSession

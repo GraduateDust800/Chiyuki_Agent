@@ -1090,5 +1090,8 @@
   "ws_remove_confirm": "Remove \"{name}\" from the workspace list? The folder and its session records are kept; its sessions move to the default workspace.",
   "ws_rename": "Rename workspace",
   "ws_switched": "Workspace switched",
-  "ws_ungrouped": "Ungrouped"
+  "ws_ungrouped": "Ungrouped",
+  "auth_my_avatar": "My avatar",
+  "auth_ai_avatar": "AI avatar",
+  "auth_ai_avatar_hint": "Stored in the account system and shared by all users and chats."
 }

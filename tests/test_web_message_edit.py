@@ -241,6 +241,9 @@ class WebMessageEditTest(unittest.TestCase):
         self.assertEqual([m["role"] for m in history], ["user", "assistant"])
         self.assertEqual(history[0]["content"], "请记录这一轮")
         self.assertEqual(history[1]["content"], self.answers[-1])
+        complete = [data for event, data in self.events if event == "message:complete"]
+        self.assertTrue(complete)
+        self.assertEqual(complete[-1]["content"], self.answers[-1])
         web = history[1]["web"]
         self.assertEqual(web["thinking"]["blocks"], [
             {"step": 1, "raw": "检查输入"},

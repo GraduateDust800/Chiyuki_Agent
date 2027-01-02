@@ -9,6 +9,7 @@ from __future__ import annotations
 from src.i18n import make_t as _i18n_make_t
 _i18n_t = _i18n_make_t("tts")
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -155,3 +156,77 @@ def mp3_for(src: Path, out: Path, bitrate: str = "64k") -> Optional[Path]:
     except Exception as exc:
         log.warning(_i18n_t("tts_759993f89e", "转 MP3 失败: %s"), exc)
         return None
+
+
+def _leading_silence_ms(pcm: bytes, sampwidth: int, channels: int, rate: int,
+                        threshold: int = 300) -> float:
+    """Duration of leading silence in ``pcm`` (16-bit little-endian)."""
+    if rate <= 0 or channels <= 0 or sampwidth != 2:
+        return 0.0
+    import array
+    samples = array.array("h", pcm)
+    frame_size = channels * sampwidth
+    limit = min(len(pcm) // frame_size, int(rate * 0.5))
+    first = 0
+    for index in range(limit):
+        start = index * channels
+        if any(abs(value) > threshold for value in samples[start:start + channels]):
+            first = index
+            break
+    else:
+        first = limit
+    return first / float(rate) * 1000.0
+
+
+def ensure_leading_silence(src: Path, min_ms: int = 120) -> Path:
+    """Make sure ``src`` starts with at least ``min_ms`` of silence.
+
+    Doubao Seed-TTS 3.0 (and some others) render speech starting ~1 ms into
+    the file with no lead-in.  Audio output pipelines (QQ's voice player,
+    browsers swapping ``<audio>.src``, PulseAudio/PipeWire device wake-up)
+    take 30~100 ms to spin up and simply drop the first syllable.  Topping the
+    clip up to ``min_ms`` (rather than blindly adding) avoids stacking extra
+    gaps between segments that already start quietly.
+    """
+    src = Path(src)
+    target_ms = max(0, int(min_ms or 0))
+    if target_ms <= 0 or not src.exists():
+        return src
+    if src.suffix.lower() != ".wav":
+        # Non-WAV provider output: normalise to WAV first so padding (and
+        # SILK/MP3 conversion afterwards) operates on exact PCM frames.
+        wav_dst = src.with_suffix(".wav")
+        to_wav(src, wav_dst, rate=24000, channels=1)
+        src = wav_dst
+    try:
+        with wave.open(str(src), "rb") as handle:
+            rate = handle.getframerate()
+            channels = handle.getnchannels()
+            sampwidth = handle.getsampwidth()
+            params = handle.getparams()
+            frames = handle.readframes(handle.getnframes())
+    except Exception:
+        # Streamed/odd WAV headers: let ffmpeg rewrite a clean PCM WAV.
+        clean = src.with_name(src.stem + "_clean.wav")
+        clean = to_wav(src, clean, rate=24000, channels=1)
+        clean.replace(src)
+        return ensure_leading_silence(src, target_ms)
+    have_ms = _leading_silence_ms(frames, sampwidth, channels, rate)
+    add_ms = max(0.0, target_ms - have_ms)
+    if add_ms < 1.0 or sampwidth != 2:
+        return src
+    pad_frames = int(rate * add_ms / 1000.0)
+    silence = b"\x00" * (pad_frames * channels * sampwidth)
+    tmp = src.with_name(f"{src.name}.{os.getpid()}.tmp")
+    try:
+        with wave.open(str(tmp), "wb") as handle:
+            handle.setparams(params)
+            handle.writeframes(silence + frames)
+        tmp.replace(src)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return src

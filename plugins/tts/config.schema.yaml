@@ -113,6 +113,10 @@ fields:
             type: boolean
             default: true
             description: 以 SSE 读取模型返回的 JSON 数组，第一段一写完就开始合成；网关不支持流式时会自动退回整段请求。
+          include_persona:
+            type: boolean
+            default: true
+            description: 改写时附加当前生效的角色设定（配置档案的独立人设优先，留空字段回退全局人设；未绑定档案时用全局 main_model 人设）。人设中的 {CHARACTER_ID}、{TIME} 等占位符会先展开。
           max_segments:
             type: integer
             default: 3
@@ -123,11 +127,19 @@ fields:
           segment_prompt:
             type: string
             default: "请把上面的朗读稿按自然的语气停顿分成 1~{max_segments} 段，每段是一句或几句完整的话，单段不超过 {segment_chars} 个字。\n只输出一个 JSON 字符串数组，例如 [\"第一段。\", \"第二段。\"]，不要代码块、不要注释、不要任何解释。"
-            description: 追加在改写提示词后面。可用占位符：{max_segments}（段数上限）、{segment_chars}（单段字数上限）。
+            description: 追加在改写提示词后面。可用占位符：{max_segments}（段数上限）、{segment_chars}（单段字数上限），以及 {persona}（当前人设）、{character_id}（角色 ID）、{language}、{text}。
+          direction:
+            type: boolean
+            default: false
+            description: 让改写模型为每一段额外给出朗读指导（情绪、语气、语速），合成时发给支持语气指导的服务商（豆包 / StepFun stepaudio-2.5、3 / OpenAI gpt-4o），其他服务商忽略。开启后用「语气指导指令」代替「分片指令」。
+          direction_prompt:
+            type: string
+            default: "请把上面的朗读稿按自然的语气停顿分成 1~{max_segments} 段，每段是一句或几句完整的话，单段不超过 {segment_chars} 个字。\n同时为每一段写一句朗读指导：用中文描述这一段的情绪、语气和语速，例如「开心地、语速稍快」「温柔地放轻声音」「惊讶地抬高音调」，要贴合原文的情绪，不要复述朗读稿本身。\n只输出一个 JSON 数组，每个元素是一个对象，形如 [{\"text\": \"第一段。\", \"direction\": \"平静地叙述\"}]，不要代码块、不要注释、不要任何解释。"
+            description: 开启「逐段语气指导」时代替「分片指令」追加在改写提示词后面；可用占位符与分片指令相同。
           prompt:
             type: string
             default: "你是语音合成前的朗读稿改写器。把下面的助手回复改写成适合用{language}自然朗读的口语文本。\n要求：\n1. 只输出朗读稿本身，不要解释、标题、Markdown、引号或代码块；\n2. 不要出现表情符号、颜文字、动作或心理描写（如 *叹气*、（笑））、括号备注、URL、文件名、代码；\n3. 保留原意、符合角色的说话风格、语气与情绪，可以为了顺口做少量增删，不要添加原文没有的信息；\n4. 使用{language}口语，长度尽量不超过{max_chars}个字。\n助手回复：\n{text}"
-            description: 可用占位符：{language}（朗读语言）、{max_chars}（长度上限）、{text}（回复原文）。
+            description: 可用占位符：{language}（朗读语言）、{max_chars}（长度上限）、{text}（回复原文）、{persona}（当前人设）、{character_id}（角色 ID），以及 {CHARACTER_ID}、{BOT_NAME} 等系统占位符。开启「附加角色设定」且未写 {persona} 时会自动附加。
           thinking:
             type: boolean
             default: true
@@ -157,7 +169,107 @@ fields:
           - deepseek
         items:
           type: string
-        description: 可选：deepseek / stepfun / gpt_sovits / openai / openai_compatible / local
+        description: 可选：doubao / deepseek / stepfun / gpt_sovits / openai / openai_compatible / local
+      doubao:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 启用火山引擎豆包语音合成 2.0（Agent Plan 接口）。
+          base_url:
+            type: string
+            default: https://openspeech.bytedance.com/api/v3/plan/tts/unidirectional
+            description: Agent Plan 2.0 接口；不要替换成普通豆包语音地址。
+          api_key:
+            type: string
+            default: ''
+            description: 留空复用 ARK_API_KEY 或当前 /api/plan/ 模型的专用 Key。
+          resource_id:
+            type: string
+            default: seed-tts-2.0
+            description: 固定 seed-tts-2.0；填 seed-tts-3.0 仍会自动切到 3.0 接口（兼容旧配置，推荐改用 doubao_v3）。
+          speaker:
+            type: string
+            default: zh_female_vv_uranus_bigtts
+            description: 2.0 音色，如 zh_female_vv_uranus_bigtts（Vivi 2.0）。注意 2.0 下 Vivi 读日语假名会静默返回空音频。
+          language:
+            type: string
+            default: auto
+            description: auto / zh / ja / en 等；auto 开启多语种自动识别。
+          format:
+            type: string
+            default: mp3
+          sample_rate:
+            type: integer
+            default: 24000
+          speed:
+            type: number
+            default: 1.0
+          volume:
+            type: number
+            default: 1.0
+          instruction:
+            type: string
+            default: ''
+            description: 可选的自然语言语气指导。
+          extra:
+            type: object
+            fields: {}
+          audio_extra:
+            type: object
+            fields: {}
+          timeout:
+            type: number
+            default: 120.0
+      doubao_v3:
+        type: object
+        fields:
+          enabled:
+            type: boolean
+            default: true
+            description: 启用火山引擎豆包语音合成大模型 3.0（原生支持日语假名与 voice_settings.instructions 语气指导）。
+          base_url:
+            type: string
+            default: ''
+            description: 留空使用官方端点 https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming；也可填含 {voice_id} 的模板。
+          api_key:
+            type: string
+            default: ''
+            description: 留空复用 ARK_API_KEY。
+          speaker:
+            type: string
+            default: multi_female_vv_v3_uranus_bigtts
+            description: 必须是 3.0 音色，如 multi_female_vv_v3_uranus_bigtts（Vivi 3.0）；2.0 音色会返回 403。
+          language:
+            type: string
+            default: auto
+            description: auto / zh / ja / en / ko 等；3.0 支持 100+ 语种。
+          format:
+            type: string
+            default: mp3
+          sample_rate:
+            type: integer
+            default: 24000
+          speed:
+            type: number
+            default: 1.0
+          volume:
+            type: number
+            default: 1.0
+          instruction:
+            type: string
+            default: ''
+            description: 可选的自然语言语气指导（原生 voice_settings.instructions）。
+          extra:
+            type: object
+            fields: {}
+          audio_extra:
+            type: object
+            fields: {}
+          timeout:
+            type: number
+            default: 120.0
       deepseek:
         type: object
         fields:
@@ -461,6 +573,10 @@ fields:
       mp3_bitrate:
         type: string
         default: 64k
+      leading_silence_ms:
+        type: integer
+        default: 120
+        description: 每段语音开头至少保留的前导静音（毫秒），避免播放器启动延迟吃掉第一个音；0 表示不补。
       split_chars:
         type: integer
         default: 170
@@ -687,6 +803,11 @@ config_ui:
           label: 允许改写模型思考
           help: 推理模型会先思考几秒，这段时间一句语音也出不来；关掉它首段能快好几秒。 只在改写需要更强理解时才打开。
           visible_if: text.mode == "llm"
+        - key: text.llm.include_persona
+          type: switch
+          label: 附加角色设定
+          help: 改写时带上当前生效的角色设定（优先当前「配置档案」的独立人设，否则全局人设）；人设里的 {CHARACTER_ID}、{TIME} 等占位符会先展开。提示词里写了 {persona} 时按所写位置插入，否则自动附加在开头。
+          visible_if: text.mode == "llm"
         - key: text.llm.max_segments
           type: number
           label: 分片数量上限
@@ -709,8 +830,21 @@ config_ui:
           rows: 4
           width: full
           monospace: true
-          help: 追加在改写提示词后面。可用占位符：{max_segments}（段数上限）、{segment_chars}（单段字数上限）。
+          help: 追加在改写提示词后面。可用占位符：{max_segments}（段数上限）、{segment_chars}（单段字数上限），以及 {persona}（当前人设）、{character_id}（角色 ID）、{language}、{text}。
           visible_if: text.mode == "llm" && text.llm.segments
+        - key: text.llm.direction
+          type: switch
+          label: 逐段语气指导
+          help: 让改写模型为每一段额外写出情绪/语气/语速说明，合成时作为语气指导发给支持的服务商（豆包 / StepFun stepaudio-2.5、3 / OpenAI gpt-4o），与服务商的固定语气指导拼接；其他服务商会忽略。开启后用下面的「语气指导指令」代替「分片指令」。
+          visible_if: text.mode == "llm" && text.llm.segments
+        - key: text.llm.direction_prompt
+          type: textarea
+          label: 语气指导指令
+          rows: 5
+          width: full
+          monospace: true
+          help: '开启「逐段语气指导」时代替「分片指令」追加在改写提示词后面，要求模型返回 [{"text": …, "direction": …}] 形式的 JSON 数组。可用占位符与分片指令相同。'
+          visible_if: text.mode == "llm" && text.llm.segments && text.llm.direction
         - key: text.llm.base_url
           type: text
           label: 改写模型 Base URL
@@ -732,7 +866,7 @@ config_ui:
           rows: 8
           width: full
           monospace: true
-          help: 可用占位符：{language}（朗读语言）、{max_chars}（长度上限）、{text}（回复原文）。
+          help: 可用占位符：{language}（朗读语言）、{max_chars}（长度上限）、{text}（回复原文）、{persona}（当前人设）、{character_id}（角色 ID），以及 {CHARACTER_ID}、{BOT_NAME} 等系统占位符。开启「附加角色设定」且未写 {persona} 时会自动附加。
           visible_if: text.mode == "llm"
         - key: text.max_input_chars
           type: number
@@ -785,7 +919,166 @@ config_ui:
           type: tags
           label: 尝试顺序
           width: full
-          help: 可选：deepseek / stepfun / gpt_sovits / openai / openai_compatible / local
+          help: 可选：doubao_v3 / doubao / deepseek / stepfun / gpt_sovits / openai / openai_compatible / local
+        - key: providers.doubao_v3.enabled
+          type: switch
+          label: 启用豆包语音合成 3.0（火山引擎）
+        - key: providers.doubao_v3.api_key
+          type: password
+          label: API Key
+          placeholder: 留空复用 ARK_API_KEY
+          visible_if: 'providers.doubao_v3.enabled'
+        - key: providers.doubao_v3.speaker
+          type: text
+          label: 音色
+          placeholder: multi_female_vv_v3_uranus_bigtts
+          visible_if: 'providers.doubao_v3.enabled'
+          help: 必须填 3.0 音色（如 multi_female_vv_v3_uranus_bigtts = Vivi 3.0），2.0 音色会返回 403；完整列表见 seed-tts-3-0-voice-list 文档。
+        - key: providers.doubao_v3.language
+          type: select
+          label: 朗读语种
+          options:
+            auto: 自动识别
+            zh: 中文
+            ja: 日语
+            en: 英语
+            ko: 韩语
+          help: 3.0 支持 100+ 语种，auto 为自动识别。
+          visible_if: 'providers.doubao_v3.enabled'
+        - key: providers.doubao_v3.format
+          type: select
+          label: 返回格式
+          options:
+            mp3: mp3
+            wav: wav
+            pcm: pcm
+            ogg_opus: ogg_opus
+          visible_if: 'providers.doubao_v3.enabled'
+        - key: providers.doubao_v3.sample_rate
+          type: number
+          label: 采样率
+          unit: Hz
+          min: 8000
+          max: 48000
+          step: 1000
+          visible_if: 'providers.doubao_v3.enabled'
+        - key: providers.doubao_v3.speed
+          type: number
+          label: 语速
+          min: 0.5
+          max: 2.0
+          step: 0.05
+          visible_if: 'providers.doubao_v3.enabled'
+        - key: providers.doubao_v3.volume
+          type: number
+          label: 音量
+          min: 0.5
+          max: 2.0
+          step: 0.05
+          visible_if: 'providers.doubao_v3.enabled'
+        - key: providers.doubao_v3.instruction
+          type: textarea
+          label: 语气指导
+          rows: 2
+          width: full
+          visible_if: 'providers.doubao_v3.enabled'
+          help: 原生 voice_settings.instructions，效果比 2.0 的 context_texts 准确。
+        - key: providers.doubao_v3.base_url
+          type: text
+          label: 接口地址
+          placeholder: 留空使用官方端点
+          visible_if: 'providers.doubao_v3.enabled'
+          help: 留空使用 https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming；也可填含 {voice_id} 的模板。
+        - key: providers.doubao_v3.timeout
+          type: number
+          label: 超时
+          unit: 秒
+          min: 5
+          max: 600
+          step: 5
+          visible_if: 'providers.doubao_v3.enabled'
+
+        - key: providers.doubao.enabled
+          type: switch
+          label: 启用豆包语音合成 2.0（Agent Plan）
+        - key: providers.doubao.api_key
+          type: password
+          label: Agent Plan API Key
+          placeholder: 留空复用当前 Agent Plan 模型 Key
+          visible_if: 'providers.doubao.enabled'
+        - key: providers.doubao.base_url
+          type: text
+          label: Agent Plan TTS 接口
+          visible_if: 'providers.doubao.enabled'
+          help: 使用 /api/v3/plan/tts/unidirectional；不要替换成普通豆包语音地址。
+        - key: providers.doubao.resource_id
+          type: text
+          label: Resource ID
+          placeholder: seed-tts-2.0
+          visible_if: 'providers.doubao.enabled'
+          help: 固定 seed-tts-2.0；填 seed-tts-3.0 仍会自动切到 3.0 接口（兼容旧配置，推荐改用上面的 3.0 配置）。
+        - key: providers.doubao.speaker
+          type: text
+          label: 音色
+          placeholder: zh_female_vv_uranus_bigtts
+          visible_if: 'providers.doubao.enabled'
+          help: 2.0 音色，默认 Vivi 2.0。注意 2.0 下读日语假名会静默返回空音频，日语请用 3.0。
+        - key: providers.doubao.language
+          type: select
+          label: 朗读语种
+          options:
+            auto: 自动识别
+            zh: 中文
+            ja: 日语
+            en: 英语
+            ko: 韩语
+          visible_if: 'providers.doubao.enabled'
+        - key: providers.doubao.format
+          type: select
+          label: 返回格式
+          options:
+            mp3: mp3
+            wav: wav
+            pcm: pcm
+          visible_if: 'providers.doubao.enabled'
+        - key: providers.doubao.sample_rate
+          type: number
+          label: 采样率
+          unit: Hz
+          min: 8000
+          max: 48000
+          step: 1000
+          visible_if: 'providers.doubao.enabled'
+        - key: providers.doubao.speed
+          type: number
+          label: 语速
+          min: 0.5
+          max: 2.0
+          step: 0.05
+          visible_if: 'providers.doubao.enabled'
+        - key: providers.doubao.volume
+          type: number
+          label: 音量
+          min: 0.5
+          max: 2.0
+          step: 0.05
+          visible_if: 'providers.doubao.enabled'
+        - key: providers.doubao.instruction
+          type: textarea
+          label: 语气指导
+          rows: 2
+          width: full
+          visible_if: 'providers.doubao.enabled'
+          help: 2.0 会把指导塞进 context_texts，效果较弱。
+        - key: providers.doubao.timeout
+          type: number
+          label: 超时
+          unit: 秒
+          min: 5
+          max: 600
+          step: 5
+          visible_if: 'providers.doubao.enabled'
+
         - key: providers.deepseek.enabled
           type: switch
           label: 启用 DeepSeek 原生 TTS
@@ -1115,6 +1408,14 @@ config_ui:
           type: switch
           label: 生成 MP3 副本
           help: WebUI / CLI 播放用。
+        - key: audio.leading_silence_ms
+          type: number
+          label: 开头静音缓冲
+          unit: ms
+          min: 0
+          max: 500
+          step: 20
+          help: 每段语音开头至少留多少毫秒静音。豆包等音色开头几乎没有静音（约 1ms 就出声），QQ / 浏览器播放器启动时会吃掉第一个音；补到 100~150ms 最稳，0 表示不补。
         - key: audio.cache.enabled
           type: switch
           label: 缓存相同文本

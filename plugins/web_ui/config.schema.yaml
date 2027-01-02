@@ -14,27 +14,6 @@ fields:
           value:
             type: string
             default: ✨
-  avatar:
-    type: object
-    fields:
-      ai:
-        type: object
-        fields:
-          type:
-            type: string
-            default: image
-          value:
-            type: string
-            default: ''
-      user:
-        type: object
-        fields:
-          type:
-            type: string
-            default: image
-          value:
-            type: string
-            default: ''
   user:
     type: object
     fields:
@@ -94,4 +73,4 @@ fields:
         type: boolean
         default: false
         description: 仅通过 HTTPS 发送 Cookie（反向代理启用 TLS 时打开）。
-description: WebUI 的欢迎语、头像、队列、会话与账号系统设置。
+description: WebUI 的欢迎语、队列、会话与账号系统设置（用户与 AI 头像请在左下角「设置」个人空间内修改）。

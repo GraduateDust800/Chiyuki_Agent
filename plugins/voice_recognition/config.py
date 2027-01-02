@@ -26,6 +26,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "data_dir": "",
 
     "asr": {
+        # doubao：火山方舟 Agent Plan 的豆包流式语音识别 2.0
         # openai：OpenAI 兼容的 /v1/audio/transcriptions（SiliconFlow / OpenAI 等）
         # local ：faster-whisper 本地识别（需自行安装 faster-whisper）
         # off   ：禁用
@@ -49,6 +50,21 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # 送识别前把采样率低于该值的 WAV 重采样上来（0 = 关闭）。
         # 例：SiliconFlow 的 XingChenGSR-V1.0 只接受 ≥16k，8k 直接返回 500。
         "min_sample_rate": 16000,
+        "doubao": {
+            # Agent Plan high-accuracy, non-streaming-output WebSocket mode.
+            "ws_url": "wss://openspeech.bytedance.com/api/v3/plan/sauc/bigmodel_nostream",
+            # Empty reuses the summary model's dedicated Agent Plan key.
+            "api_key": "",
+            "resource_id": "volc.seedasr.sauc.duration",
+            # SAUC uses bigmodel here; resource_id selects Doubao ASR 2.0.
+            "model": "bigmodel",
+            "segment_ms": 200,
+            "realtime": False,
+            "enable_itn": True,
+            "enable_punc": True,
+            "enable_ddc": False,
+            "timeout": 120.0,
+        },
         "openai": {
             # 留空 base_url/api_key 自动复用 config.json 的 summary 模型端点
             "base_url": "",

@@ -11,6 +11,7 @@ import copy
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -1059,6 +1060,35 @@ class StreamingRewriteTest(unittest.TestCase):
         self._serve([self._sse('["一。", "二段目の途中')])
         parts = list(llm.iter_segments(self._config(), "第一句。第二句。"))
         self.assertEqual(parts, ["一。", "二段目の途中"])
+
+    def test_sse_without_charset_decodes_utf8_not_latin1(self):
+        # Gateways often answer `text/event-stream` without `charset=utf-8`;
+        # requests defaults that to ISO-8859-1 and mojibakes CJK in iter_lines.
+        import io
+        import requests as real_requests
+
+        body = (self._sse('["おはよう。"') + "\n\n"
+                + self._sse(', "げんき？"]') + "\n\n"
+                + "data: [DONE]\n\n").encode("utf-8")
+        response = real_requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = "text/event-stream"
+        response.raw = io.BytesIO(body)
+
+        def fake_post(url, headers=None, json=None, timeout=None, stream=False):
+            return response
+
+        llm.requests.post = fake_post
+        parts = list(llm.iter_segments(self._config(), "早上好。", stream=True))
+        self.assertEqual(parts, ["おはよう。", "げんき？"])
+
+    def test_stream_scanner_decodes_json_escapes(self):
+        scanner = llm._JsonArrayScanner()
+        parts = []
+        for piece in ['["\\u3053\\u3093\\u306b\\u3061\\u306f',
+                      '、\\n「だよ」\\"ね\\""]']:
+            parts.extend(scanner.feed(piece))
+        self.assertEqual(parts, ['こんにちは、\n「だよ」"ね"'])
 
     def test_stream_off_uses_the_blocking_request(self):
         class Response:
@@ -2357,5 +2387,896 @@ class PanelApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 413)
 
 
+
+
+class PersonaRewriteTest(unittest.TestCase):
+    """Profile / global persona attachment and placeholder expansion."""
+
+    def setUp(self):
+        self._orig_post = llm.requests.post
+        self.addCleanup(lambda: setattr(llm.requests, "post", self._orig_post))
+        self._orig_iter = llm.iter_segments
+
+    def _config(self, **overrides):
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["text"]["llm"].update({
+            "base_url": "https://llm.test/v1", "api_key": "k",
+            "model": "rewrite-test", "segments": True, "stream": False,
+        })
+        cfg["text"]["llm"].update(overrides)
+        return cfg
+
+    @staticmethod
+    def _response(content='["一。"]'):
+        class Response:
+            status_code = 200
+            text = ""
+
+            def json(self):
+                return {"choices": [{"message": {"content": content}}]}
+
+        return Response()
+
+    def test_persona_placeholder_position_and_braces_are_safe(self):
+        posts = []
+        llm.requests.post = lambda *a, **k: (posts.append(k.get("json")), self._response())[1]
+        cfg = self._config(
+            prompt="设定:[{persona}]\n角色:{character_id}\n语言:{language}\n原文:{text}",
+            segment_prompt="角色 {character_id} 分 {max_segments} 段，每段 {segment_chars} 字。例：[\"a\"]",
+        )
+        persona = {
+            "character_id": "chitose",
+            "system_prompt": "你是千雪，{language} 与 {user_brace} 不要动，JSON 示例 {\"a\": 1}。",
+            "context": {"CHARACTER_ID": "chitose", "BOT_NAME": "千雪"},
+        }
+        llm.rewrite_segments(cfg, "你好呀。", persona=persona)
+        content = posts[0]["messages"][0]["content"]
+        self.assertEqual(content.count("你是千雪"), 1)
+        self.assertIn("角色:chitose", content)
+        self.assertIn("{language} 与 {user_brace} 不要动", content)
+        self.assertIn('{"a": 1}', content)
+        self.assertIn("角色 chitose 分 3 段", content)
+        self.assertIn('["a"]', content)
+
+    def test_persona_auto_attached_when_prompt_has_no_placeholder(self):
+        posts = []
+        llm.requests.post = lambda *a, **k: (posts.append(k.get("json")), self._response())[1]
+        cfg = self._config(segment_prompt="")
+        persona = {"character_id": "sora", "system_prompt": "你是空，说话温柔。"}
+        llm.rewrite_segments(cfg, "原文。", persona=persona)
+        prompt = posts[0]["messages"][0]["content"]
+        self.assertIn("你是空，说话温柔。", prompt)
+        self.assertIn("原文。", prompt)
+        self.assertLess(prompt.index("你是空"), prompt.index("原文。"))
+
+    def test_uppercase_placeholders_in_rewrite_prompt_and_disable_switch(self):
+        posts = []
+        llm.requests.post = lambda *a, **k: (posts.append(k.get("json")), self._response())[1]
+        persona = {
+            "character_id": "sora", "system_prompt": "人设正文",
+            "context": {"CHARACTER_ID": "sora", "BOT_NAME": "小空"},
+        }
+        cfg = self._config(prompt="{CHARACTER_ID}/{{BOT_NAME}}/{character_id}:{text}", segment_prompt="")
+        llm.rewrite_segments(cfg, "你好", persona=persona)
+        self.assertIn("sora/小空/sora:你好", posts[-1]["messages"][0]["content"])
+
+        cfg["text"]["llm"]["include_persona"] = False
+        cfg["text"]["llm"]["prompt"] = "P={persona} C={character_id} {text}"
+        llm.rewrite_segments(cfg, "你好", persona=persona)
+        prompt = posts[-1]["messages"][0]["content"]
+        self.assertNotIn("人设正文", prompt)
+        self.assertIn("P= C= 你好", prompt)
+
+    def test_snapshot_prefers_profile_persona_and_falls_back_per_field(self):
+        from types import SimpleNamespace
+        from src import session_context
+        from src.profiles import Profile
+
+        app_cfg = SimpleNamespace(main_model=SimpleNamespace(
+            character_id="global-id", system_prompt="全局人设 {CHARACTER_ID}",
+            model="global-model"))
+        ctx = SimpleNamespace(app_config=app_cfg, profile_manager=None)
+        from plugins.tts import TTSPlugin
+        plugin = TTSPlugin()
+        plugin._ctx = ctx
+        patcher = mock.patch.object(
+            plugin, "_global_persona_config",
+            return_value=("global-id", "全局人设 {CHARACTER_ID}", "global-model"),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        # Global persona, with placeholders expanded.
+
+        from src.session_context import _ACTIVE_SESSION
+        token = _ACTIVE_SESSION.set(None)
+        try:
+            with session_context.bind_profile(Profile(id="default")):
+                snap = plugin._persona_snapshot()
+            self.assertEqual(snap["character_id"], "global-id")
+            self.assertIn("global-id", snap["system_prompt"])
+            self.assertNotIn("{CHARACTER_ID}", snap["system_prompt"])
+
+            # Profile overrides system_prompt; character_id falls back global.
+            prof = Profile(id="p1", bot_name="小空", persona={
+                "character_id": "", "system_prompt": "档案人设，扮演 {CHARACTER_ID}"})
+            with session_context.bind_profile(prof):
+                snap2 = plugin._persona_snapshot()
+            self.assertEqual(snap2["character_id"], "global-id")
+            self.assertIn("档案人设", snap2["system_prompt"])
+            self.assertIn("扮演 global-id", snap2["system_prompt"])
+            self.assertEqual(snap2["profile_id"], "p1")
+        finally:
+            _ACTIVE_SESSION.reset(token)
+
+    def test_web_speaker_follows_the_session_profile_persona(self):
+        """The WebUI button names its session; that picks the persona.
+
+        The HTTP worker runs outside any turn, so without the session id the
+        snapshot could only ever see the global persona -- which is what the
+        rewrite used to get for every chat.
+        """
+        from types import SimpleNamespace
+        from src import session_context
+        from src.profiles import Profile
+        from src.session_context import _ACTIVE_SESSION
+        from plugins.tts import TTSPlugin
+
+        routed = {
+            "web:session:ayano": Profile(id="p-ayano", persona={
+                "character_id": "ShinhiAyano", "system_prompt": "你是绫乃，说话慵懒。"}),
+            "web:session:default": Profile(id="default"),
+        }
+
+        class _Routes:
+            @staticmethod
+            def resolve(umo):
+                return routed.get(umo, Profile(id="default"))
+
+        # A session object still holding the profile of an earlier routing.
+        stale = SimpleNamespace(
+            umo="web:session:ayano", main_client=None, _profile=Profile(id="default"),
+            _active_persona=lambda: ("global-id", "全局人设"),
+        )
+        web_ui = SimpleNamespace(name="web_ui", _session_manager=SimpleNamespace(
+            get_session=lambda sid: stale if sid == "ayano" else None))
+
+        class _PM:
+            plugins = [SimpleNamespace(name="tts"), web_ui]
+
+        app_cfg = SimpleNamespace(main_model=SimpleNamespace(
+            character_id="global-id", system_prompt="全局人设", model="m"))
+        plugin = TTSPlugin()
+        plugin._ctx = SimpleNamespace(app_config=app_cfg, profile_manager=_Routes(),
+                                      plugin_manager=_PM())
+        patcher = mock.patch.object(
+            plugin, "_global_persona_config",
+            return_value=("global-id", "全局人设", "m"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        token = _ACTIVE_SESSION.set(None)
+        try:
+            with session_context.bind_profile(Profile(id="default")):
+                # No session id (old page / stale bundle): global persona.
+                self.assertEqual(plugin._web_persona()["character_id"], "global-id")
+
+                # The session's profile persona, not the stale session one.
+                snap = plugin._web_persona(session_id="ayano")
+                self.assertEqual(snap["character_id"], "ShinhiAyano")
+                self.assertEqual(snap["profile_id"], "p-ayano")
+                self.assertIn("你是绫乃", snap["system_prompt"])
+                self.assertNotIn("全局人设", snap["system_prompt"])
+
+                # A session without a profile persona falls back to global.
+                self.assertEqual(plugin._web_persona(session_id="default")["character_id"],
+                                 "global-id")
+
+                # An explicit ``umo`` still wins over the derived one.
+                self.assertEqual(plugin._web_persona(session_id="ayano",
+                                                     umo="web:session:default")["character_id"],
+                                 "global-id")
+        finally:
+            _ACTIVE_SESSION.reset(token)
+
+        # ``web_speak`` threads the session id through to the rewrite.
+        seen = []
+
+        def fake_cached(text, language="", force_mode=None, persona=None):
+            seen.append(persona)
+            return ["一。"]
+
+        with mock.patch.object(plugin, "_segments_cached", side_effect=fake_cached), \
+                mock.patch.object(plugin, "_web_guard", return_value=None), \
+                mock.patch.object(plugin, "_synthesize",
+                                  return_value=(Path("x.mp3"), "test")), \
+                mock.patch.object(plugin, "_publish_audio", return_value="/x.mp3"):
+            plugin.web_speak("你好。", mode="direct", session_id="ayano")
+        self.assertEqual(seen[-1]["character_id"], "ShinhiAyano")
+        import threading
+        from types import SimpleNamespace
+        from plugins.tts import TTSPlugin
+
+        plugin = TTSPlugin()
+        plugin._ctx = SimpleNamespace(app_config=None, profile_manager=None)
+        plugin._config = self._config()
+        plugin._config_mtime = -1
+
+        seen = []
+        def fake_iter(cfg, text, app_config=None, stream=True, persona=None):
+            seen.append((text, persona["system_prompt"] if persona else None))
+            return iter([text])
+
+        with mock.patch.object(llm, "iter_segments", side_effect=fake_iter):
+            p1 = {"character_id": "a", "system_prompt": "角色A"}
+            p2 = {"character_id": "b", "system_prompt": "角色B"}
+
+            def run_worker():
+                # New thread: no ContextVars bound here.
+                list(plugin._iter_segments("你好世界", persona=p1))
+
+            t = threading.Thread(target=run_worker)
+            t.start()
+            t.join(2)
+            self.assertEqual(seen[-1][1], "角色A")
+
+            # Script cache must not cross personas, and clock-only rendering
+            # changes with identical raw persona must hit the same cache entry.
+            with mock.patch.object(plugin, "_segments_for",
+                                  side_effect=lambda text, language="", force_mode=None, persona=None:
+                                  [persona["system_prompt"]]) as m:
+                a1 = plugin._segments_cached("你好世界", persona={**p1, "raw_system_prompt": "rawA"})
+                b1 = plugin._segments_cached("你好世界", persona={**p2, "raw_system_prompt": "rawB"})
+                a2 = plugin._segments_cached("你好世界", persona={
+                    **p1, "system_prompt": "角色A (12:00:01)", "raw_system_prompt": "rawA"})
+                self.assertNotEqual(a1, b1)
+                self.assertEqual(a1, a2)
+                self.assertEqual(m.call_count, 2)
+
+
+class DirectionTest(unittest.TestCase):
+    """``text.llm.direction``: the rewrite model says *how* to read each part.
+
+    Two prompts, two answer shapes: the string-array path must not change,
+    and the object path must survive both the blocking and the SSE parser
+    all the way into the provider request.
+    """
+
+    def setUp(self):
+        self._orig_post = llm.requests.post
+        self.addCleanup(lambda: setattr(llm.requests, "post", self._orig_post))
+        self.posts = []
+
+    def _config(self, **overrides):
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["text"]["llm"].update({
+            "base_url": "https://llm.test/v1", "api_key": "k",
+            "model": "rewrite-test", "segments": True, "stream": False,
+        })
+        cfg["text"]["llm"].update(overrides)
+        return cfg
+
+    def _serve(self, content: str):
+        class Response:
+            status_code = 200
+            text = ""
+
+            def json(self):
+                return {"choices": [{"message": {"content": content}}]}
+
+        def fake_post(url, headers=None, json=None, timeout=None, stream=False):
+            self.posts.append(json)
+            return Response()
+
+        llm.requests.post = fake_post
+
+    @staticmethod
+    def _sse(piece: str) -> str:
+        return "data: " + json.dumps(
+            {"choices": [{"delta": {"content": piece}}]}, ensure_ascii=False)
+
+    def _serve_stream(self, pieces):
+        class Response:
+            status_code = 200
+            text = ""
+
+            def iter_lines(self, decode_unicode=False):
+                yield from pieces
+                yield "data: [DONE]"
+
+            def close(self):
+                pass
+
+        llm.requests.post = lambda *a, **k: Response()
+
+    # ------------------------------------------------------------ parsing
+
+    def test_segment_is_a_string_with_a_direction(self):
+        part = textlib.Segment("おはよう。", " 开心地 ")
+        self.assertIsInstance(part, str)
+        self.assertEqual(part, "おはよう。")
+        self.assertEqual(part.direction, "开心地")
+        self.assertEqual(textlib.direction_of("plain"), "")
+        self.assertEqual(textlib.direction_of(part), "开心地")
+
+    def test_object_array_is_parsed_into_directed_parts(self):
+        parts = llm.parse_segments(
+            '[{"text": "一。", "direction": "平静地叙述"}, '
+            '{"text": "二！", "direction": "开心地、语速稍快"}]')
+        self.assertEqual([str(p) for p in parts], ["一。", "二！"])
+        self.assertEqual([p.direction for p in parts], ["平静地叙述", "开心地、语速稍快"])
+
+    def test_object_aliases_and_a_mixed_array_are_understood(self):
+        parts = llm.parse_segments(
+            '[{"content": "一。", "emotion": "温柔"}, "二。", '
+            '{"line": "三。", "speed": 1.2}]')
+        self.assertEqual([(str(p), textlib.direction_of(p)) for p in parts],
+                         [("一。", "温柔"), ("二。", ""), ("三。", "")])
+
+    def test_string_array_still_yields_plain_strings(self):
+        parts = llm.parse_segments('["一。", "二。"]')
+        self.assertEqual(parts, ["一。", "二。"])
+        self.assertTrue(all(type(p) is str for p in parts))
+
+    def test_object_without_text_is_dropped(self):
+        self.assertEqual(llm.parse_segments('[{"direction": "开心"}, "一。"]'), ["一。"])
+
+    # ---------------------------------------------------------- streaming
+
+    def test_streamed_objects_arrive_one_by_one_with_direction(self):
+        self._serve_stream([
+            self._sse('[{"text": "一。", "dir'),
+            self._sse('ection": "平静"}, {"text": "二。", "direction": "开心"}]'),
+        ])
+        parts = list(llm.iter_segments(self._config(direction=True, stream=True),
+                                       "一。二。"))
+        self.assertEqual([(str(p), textlib.direction_of(p)) for p in parts],
+                         [("一。", "平静"), ("二。", "开心")])
+
+    def test_stream_cut_inside_the_direction_keeps_the_text(self):
+        self._serve_stream([self._sse('[{"text": "一。", "direction": "开')])
+        parts = list(llm.iter_segments(self._config(direction=True, stream=True),
+                                       "一。"))
+        self.assertEqual([(str(p), textlib.direction_of(p)) for p in parts],
+                         [("一。", "开")])
+
+    def test_streamed_object_keys_with_escapes_and_numbers(self):
+        scanner = llm._JsonArrayScanner()
+        parts = []
+        for piece in ['[{"text": "\\u3053\\u3093\\u306b\\u3061\\u306f', '\\n「だよ」", "speed": 1.5}, ',
+                      '{"direction": "quiet", "text": "二。"}]']:
+            parts.extend(scanner.feed(piece))
+        self.assertEqual([(str(p), textlib.direction_of(p)) for p in parts],
+                         [("こんにちは\n「だよ」", ""), ("二。", "quiet")])
+
+    # ------------------------------------------------------------- prompts
+
+    def test_direction_uses_its_own_prompt_and_leaves_the_other_alone(self):
+        self._serve('[{"text": "一。", "direction": "平静"}]')
+        cfg = self._config(direction=True,
+                           segment_prompt="SEGMENT-PROMPT-MARKER",
+                           direction_prompt="DIRECTION-PROMPT-MARKER {max_segments}")
+        parts = llm.rewrite_segments(cfg, "原文。")
+        self.assertEqual([(str(p), textlib.direction_of(p)) for p in parts],
+                         [("一。", "平静")])
+        prompt = self.posts[0]["messages"][0]["content"]
+        self.assertIn("DIRECTION-PROMPT-MARKER 3", prompt)
+        self.assertNotIn("SEGMENT-PROMPT-MARKER", prompt)
+
+    def test_direction_off_keeps_the_segment_prompt(self):
+        self._serve('["一。"]')
+        cfg = self._config(direction=False,
+                           segment_prompt="SEGMENT-PROMPT-MARKER",
+                           direction_prompt="DIRECTION-PROMPT-MARKER")
+        llm.rewrite_segments(cfg, "原文。")
+        prompt = self.posts[0]["messages"][0]["content"]
+        self.assertIn("SEGMENT-PROMPT-MARKER", prompt)
+        self.assertNotIn("DIRECTION-PROMPT-MARKER", prompt)
+
+    def test_direction_needs_segments(self):
+        cfg = self._config(direction=True, segments=False,
+                           direction_prompt="DIRECTION-PROMPT-MARKER")
+        plan = llm._prepare(cfg, "原文。")
+        self.assertFalse(plan["want_direction"])
+
+    def test_a_string_array_answer_with_direction_on_still_reads(self):
+        self._serve('["一。", "二。"]')
+        parts = llm.rewrite_segments(self._config(direction=True), "一。二。")
+        self.assertEqual([str(p) for p in parts], ["一。", "二。"])
+        self.assertEqual([textlib.direction_of(p) for p in parts], ["", ""])
+
+    def test_default_direction_prompt_asks_for_the_object_shape(self):
+        self.assertIn('"direction"', DEFAULT_CONFIG["text"]["llm"]["direction_prompt"])
+        self.assertIn('"text"', DEFAULT_CONFIG["text"]["llm"]["direction_prompt"])
+        self.assertNotIn('"direction"', DEFAULT_CONFIG["text"]["llm"]["segment_prompt"])
+
+    # ----------------------------------------------------------- chunking
+
+    def test_different_directions_are_never_merged_into_one_voice(self):
+        pieces = [textlib.Segment("一。", "平静"), textlib.Segment("二。", "开心"),
+                  textlib.Segment("三。", "开心"), textlib.Segment("四。", "")]
+        chunks = list(textlib.stream_segments(pieces, max_chars=170, max_segments=0,
+                                              min_chars=4))
+        self.assertEqual([(str(c), textlib.direction_of(c)) for c in chunks],
+                         [("一。", "平静"), ("二。三。", "开心"), ("四。", "")])
+
+    def test_same_direction_parts_merge_as_before(self):
+        pieces = [textlib.Segment("一。", "开心"), textlib.Segment("二。", "开心")]
+        chunks = list(textlib.stream_segments(pieces, max_chars=170, max_segments=0,
+                                              min_chars=4))
+        self.assertEqual([(str(c), textlib.direction_of(c)) for c in chunks],
+                         [("一。二。", "开心")])
+
+    def test_tiny_fragment_still_gets_its_own_voice_when_the_direction_changes(self):
+        pieces = [textlib.Segment("嗯。", "平静"), textlib.Segment("真的吗！", "惊讶")]
+        chunks = list(textlib.stream_segments(pieces, max_chars=170, max_segments=0,
+                                              min_chars=8))
+        self.assertEqual([(str(c), textlib.direction_of(c)) for c in chunks],
+                         [("嗯。", "平静"), ("真的吗！", "惊讶")])
+
+    def test_the_cap_still_folds_the_tail(self):
+        pieces = [textlib.Segment("一。", "a"), textlib.Segment("二。", "b"),
+                  textlib.Segment("三。", "c")]
+        chunks = list(textlib.stream_segments(pieces, max_chars=170, max_segments=2,
+                                              min_chars=0))
+        self.assertEqual([str(c) for c in chunks], ["一。", "二。三。"])
+        self.assertEqual(textlib.direction_of(chunks[1]), "b")
+
+    def test_plain_strings_through_stream_segments_stay_plain(self):
+        chunks = list(textlib.stream_segments(["一。", "二。"], max_chars=170,
+                                              max_segments=0, min_chars=0))
+        self.assertEqual(chunks, ["一。", "二。"])
+
+    # ---------------------------------------------------------- providers
+
+    def test_merge_instruction_combines_static_and_dynamic(self):
+        self.assertEqual(providers.merge_instruction("", "开心"), "开心")
+        self.assertEqual(providers.merge_instruction("温柔。", ""), "温柔。")
+        self.assertEqual(providers.merge_instruction("温柔少女。", "开心"),
+                         "温柔少女，开心")
+
+    def test_stepfun_receives_the_direction_without_touching_the_config(self):
+        calls = []
+
+        class Response:
+            status_code = 200
+            headers = {"Content-Type": "audio/mpeg"}
+            text = ""
+
+            def iter_content(self, chunk_size=65536):
+                yield b"ID3" + b"\x00" * 600
+
+            def close(self):
+                pass
+
+        def fake_post(url, headers=None, json=None, timeout=None, stream=False):
+            calls.append(json)
+            return Response()
+
+        orig = providers.requests.post
+        providers.requests.post = fake_post
+        try:
+            cfg = {"providers": {"order": ["stepfun"], "stepfun": {
+                "api_key": "k", "model": "stepaudio-3-tts", "instruction": "温柔少女。"}}}
+            providers.synthesize(cfg, "你好", Path(tempfile.gettempdir()),
+                                instruction="开心地")
+            self.assertEqual(calls[0]["instruction"], "温柔少女，开心地")
+            self.assertEqual(cfg["providers"]["stepfun"]["instruction"], "温柔少女。")
+        finally:
+            providers.requests.post = orig
+
+    def test_providers_without_an_instruction_field_ignore_it(self):
+        calls = []
+
+        class Response:
+            status_code = 200
+            headers = {"Content-Type": "audio/wav"}
+            text = ""
+
+            def iter_content(self, chunk_size=65536):
+                yield _wav_bytes()
+
+            def close(self):
+                pass
+
+        def fake_post(url, headers=None, json=None, timeout=None, stream=False):
+            calls.append(json)
+            return Response()
+
+        orig = providers.requests.post
+        providers.requests.post = fake_post
+        try:
+            cfg = {"providers": {"order": ["deepseek"], "deepseek": {
+                "base_url": "https://api.deepseek.com", "api_key": "k"}}}
+            providers.synthesize(cfg, "你好", Path(tempfile.gettempdir()),
+                                instruction="开心地")
+            self.assertNotIn("instruction", calls[0])
+            self.assertNotIn("instructions", calls[0])
+        finally:
+            providers.requests.post = orig
+
+    def test_supports_instruction_lists_the_right_providers(self):
+        self.assertTrue(providers.supports_instruction("stepfun"))
+        self.assertTrue(providers.supports_instruction("doubao"))
+        self.assertTrue(providers.supports_instruction("openai"))
+        self.assertFalse(providers.supports_instruction("deepseek"))
+        self.assertFalse(providers.supports_instruction("gpt_sovits"))
+
+    # ------------------------------------------------------------- plugin
+
+    def _plugin(self):
+        from plugins.tts import TTSPlugin
+
+        plugin = TTSPlugin()
+        plugin._ctx = None
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(root, ignore_errors=True))
+        cfg = _hermetic_config(plugin, root)
+        cfg["providers"]["order"] = ["openai_compatible"]
+        cfg["providers"]["openai_compatible"]["model"] = "gpt-4o-mini-tts"
+        return plugin
+
+    def test_cache_key_separates_takes_that_read_differently(self):
+        plugin = self._plugin()
+        plain = plugin._cache_key("同一句话", "ja")
+        self.assertEqual(plugin._cache_key("同一句话", "ja", ""), plain)
+        self.assertNotEqual(plugin._cache_key("同一句话", "ja", "开心"), plain)
+        self.assertNotEqual(plugin._cache_key("同一句话", "ja", "开心"),
+                            plugin._cache_key("同一句话", "ja", "悲伤"))
+
+    def test_synthesize_reads_the_direction_off_the_segment(self):
+        plugin = self._plugin()
+        seen = {}
+
+        def fake_synthesize(config, text, out_dir, app_config=None, **kwargs):
+            seen.update(kwargs)
+            raise providers.TTSError("stop here")
+
+        with mock.patch.object(providers, "synthesize", side_effect=fake_synthesize):
+            with self.assertRaises(providers.TTSError):
+                plugin._synthesize(textlib.Segment("一句话。", "开心地"), tag="tts0",
+                                   language="ja")
+        self.assertEqual(seen.get("instruction"), "开心地")
+
+    def test_status_mentions_the_dynamic_direction(self):
+        plugin = self._plugin()
+        plugin._ensure_config()["text"]["mode"] = "llm"
+        plugin._ensure_config()["text"]["llm"]["direction"] = True
+        self.assertIn("逐段给出（openai_compatible）", plugin._status_text())
+        plugin._ensure_config()["text"]["llm"]["direction"] = False
+        self.assertIn("固定设置", plugin._status_text())
+        self.assertNotIn("逐段给出", plugin._status_text())
+
+
+class _JsonlResponse:
+    """Stand-in for the Seed-TTS 3.0 JSONL stream."""
+
+    def __init__(self, lines, status: int = 200):
+        self._lines = lines
+        self.status_code = status
+        self.text = "".join(lines)
+        self.headers = {"Content-Type": "text/plain; charset=utf-8"}
+
+    def iter_lines(self):
+        for line in self._lines:
+            yield line.encode("utf-8")
+
+    def close(self):
+        pass
+
+
+def _v3_stream(pcm: bytes = b"\x00\x00" * 600) -> _JsonlResponse:
+    b64 = base64.b64encode(pcm).decode("ascii")
+    return _JsonlResponse([
+        '{"event":"ready","session_id":"s1"}\n',
+        f'{{"event":"audio","audio":"{b64}"}}\n',
+        '{"event":"final","is_final":true,"reason":"TTS_STREAM_FINAL_REASON_CLOSED"}\n',
+    ])
+
+
+class DoubaoV3StandaloneProviderTest(unittest.TestCase):
+    """``doubao_v3`` is its own provider entry, separate from the 2.0 ``doubao``."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.out = Path(self._tmp.name)
+        self._orig_post = providers.requests.post
+        self.addCleanup(lambda: setattr(providers.requests, "post", self._orig_post))
+        self.calls = []
+
+    def _serve(self, response=None):
+        def fake_post(url, headers=None, json=None, timeout=None, stream=False):
+            self.calls.append({"url": url, "headers": headers, "json": json})
+            self._v3_response = response if response is not None else _v3_stream()
+            return self._v3_response
+
+        providers.requests.post = fake_post
+
+    def _config(self, **overrides) -> dict:
+        cfg = {
+            "enabled": True,
+            "api_key": "volc-key",
+            "base_url": "",
+            "speaker": "multi_female_vv_v3_uranus_bigtts",
+            "language": "ja",
+            "format": "wav",
+            "sample_rate": 24000,
+            "speed": 1.0,
+            "volume": 1.0,
+            "instruction": "",
+        }
+        cfg.update(overrides)
+        return {"providers": {"order": ["doubao_v3"], "doubao_v3": cfg}}
+
+    def test_uses_the_v3_endpoint_without_a_resource_id(self):
+        self._serve()
+        cfg = self._config()
+        path, used = providers.synthesize(cfg, "こんにちは。", self.out)
+        self.assertEqual(used, "doubao_v3")
+        self.assertEqual(path.suffix, ".wav")
+        self.assertEqual(self.calls[0]["url"],
+                         providers.DOUBAO_V3_URL.format(voice_id="multi_female_vv_v3_uranus_bigtts"))
+        self.assertNotIn("X-Api-Resource-Id", self.calls[0]["headers"])
+        self.assertEqual(self.calls[0]["json"]["model_id"], providers.DOUBAO_V3_MODEL)
+        self.assertEqual(self.calls[0]["json"]["language_code"], "ja")
+
+    def test_direction_goes_into_voice_settings_instructions(self):
+        self._serve()
+        providers.synthesize(self._config(), "こんにちは。", self.out,
+                             instruction="开心地、语速稍快")
+        body = self.calls[0]["json"]
+        self.assertEqual(body["voice_settings"]["instructions"], ["开心地、语速稍快"])
+
+    def test_supports_instruction(self):
+        self.assertTrue(providers.supports_instruction("doubao_v3"))
+
+    def test_usable_needs_key_and_voice_only(self):
+        self.assertTrue(providers._usable("doubao_v3", {"api_key": "k", "speaker": "v"}, None))
+        self.assertFalse(providers._usable("doubao_v3", {"api_key": "", "speaker": "v"}, None))
+        self.assertFalse(providers._usable("doubao_v3", {"api_key": "k", "speaker": ""}, None))
+
+    def test_falls_back_to_doubao_v3_when_2_0_returns_empty(self):
+        """The 2.0 voice cannot read kana; the next entry (3.0) must take over."""
+        self._serve()
+        providers.synthesize(self._config(), "こんにちは。", self.out)
+        v3_response = self._v3_response
+        calls = []
+
+        def fake_post(url, headers=None, json=None, timeout=None, stream=False):
+            calls.append(url)
+            if "text-to-speech" in url:
+                return v3_response
+            return _JsonlResponse(['{"code":20000000}\n'])  # empty 2.0 stream
+
+        providers.requests.post = fake_post
+        cfg = {
+            "providers": {
+                "order": ["doubao", "doubao_v3"],
+                "doubao": {"api_key": "k", "speaker": "zh_female_vv_uranus_bigtts",
+                           "resource_id": "seed-tts-2.0"},
+                "doubao_v3": self._config()["providers"]["doubao_v3"],
+            }
+        }
+        path, used = providers.synthesize(cfg, "こんにちは。", self.out)
+        self.assertEqual(used, "doubao_v3")
+        self.assertEqual(len(calls), 2)
+
+    def test_default_order_lists_v3_before_2_0(self):
+        cfg = {"providers": {"doubao_v3": {"api_key": "k", "speaker": "v"}}}
+        self._serve()
+        # no ``order`` key -> built-in default must include doubao_v3
+        path, used = providers.synthesize(cfg, "你好。", self.out)
+        self.assertEqual(used, "doubao_v3")
+
+
+class DoubaoV3ProviderTest(unittest.TestCase):
+    """Seed-TTS 3.0: another endpoint, another body, another event stream."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.out = Path(self._tmp.name)
+        self._orig_post = providers.requests.post
+        self.addCleanup(lambda: setattr(providers.requests, "post", self._orig_post))
+        self.calls = []
+
+    def _config(self, **overrides) -> dict:
+        cfg = {
+            "enabled": True,
+            "api_key": "volc-key",
+            "base_url": providers.DOUBAO_DEFAULT_URL,  # the stale 2.0 URL
+            "resource_id": "seed-tts-3.0",
+            "speaker": "multi_female_vv_v3_uranus_bigtts",
+            "language": "ja",
+            "format": "wav",
+            "sample_rate": 24000,
+            "speed": 1.0,
+            "volume": 1.0,
+            "instruction": "",
+        }
+        cfg.update(overrides)
+        return {"providers": {"order": ["doubao"], "doubao": cfg}}
+
+    def _cfg(self, **overrides) -> dict:
+        """Just the doubao section, for the payload builder."""
+        return self._config(**overrides)["providers"]["doubao"]
+
+    def _serve(self, response=None):
+        def fake_post(url, headers=None, json=None, timeout=None, stream=False):
+            self.calls.append({"url": url, "headers": headers, "json": json})
+            return response if response is not None else _v3_stream()
+
+        providers.requests.post = fake_post
+
+    def test_resource_id_3_switches_to_the_v3_endpoint(self):
+        self._serve()
+        path, provider = providers.synthesize(self._config(), "こんにちは", self.out)
+        self.assertEqual(provider, "doubao")
+        self.assertEqual(path.suffix, ".wav")
+        call = self.calls[0]
+        self.assertEqual(
+            call["url"],
+            "https://voice.cn-beijing.volces.com/api/v3/text-to-speech/"
+            "multi_female_vv_v3_uranus_bigtts/streaming")
+        self.assertEqual(call["headers"]["X-Api-Key"], "volc-key")
+        self.assertNotIn("X-Api-Resource-Id", call["headers"])
+
+    def test_v3_payload_is_flat_with_language_code_and_native_instructions(self):
+        self._serve()
+        providers.synthesize(self._config(instruction="开心地、语速稍快"),
+                             "こんにちは", self.out)
+        payload = self.calls[0]["json"]
+        self.assertEqual(payload["text"], "こんにちは")
+        self.assertEqual(payload["model_id"], "doubao-seed-tts-3.0")
+        self.assertEqual(payload["language_code"], "ja")
+        self.assertEqual(payload["output_format"], {"format": "pcm", "sample_rate": 24000})
+        self.assertEqual(payload["voice_settings"]["instructions"], ["开心地、语速稍快"])
+        self.assertNotIn("req_params", payload)
+        self.assertNotIn("context_texts", payload)
+
+    def test_v3_language_codes(self):
+        for configured, expected in (("zh", "zh"), ("zh-cn", "zh"), ("ja", "ja"),
+                                     ("auto", "auto"), ("", "auto"), ("en", "en")):
+            with self.subTest(configured=configured):
+                payload = providers._doubao_v3_payload(self._cfg(language=configured), "x")
+                self.assertEqual(payload["language_code"], expected)
+
+    def test_v3_wav_is_requested_as_pcm_and_wrapped_on_disk(self):
+        self._serve()
+        path, _ = providers.synthesize(self._config(format="wav"), "你好", self.out)
+        self.assertEqual(self.calls[0]["json"]["output_format"]["format"], "pcm")
+        with wave.open(str(path), "rb") as handle:
+            self.assertEqual(handle.getframerate(), 24000)
+
+    def test_v3_mp3_and_ogg_opus_formats(self):
+        payload = providers._doubao_v3_payload(self._cfg(format="mp3"), "x")
+        self.assertEqual(payload["output_format"], {"format": "mp3", "sample_rate": 24000})
+        payload = providers._doubao_v3_payload(self._cfg(format="ogg_opus"), "x")
+        self.assertEqual(payload["output_format"], {"format": "ogg_opus"})
+
+    def test_v3_speed_and_volume_are_plain_multipliers(self):
+        payload = providers._doubao_v3_payload(self._cfg(speed=1.2, volume=0.8), "x")
+        self.assertEqual(payload["voice_settings"]["speed"], 1.2)
+        self.assertEqual(payload["voice_settings"]["volume"], 0.8)
+        payload = providers._doubao_v3_payload(self._cfg(), "x")
+        self.assertNotIn("voice_settings", payload)
+
+    def test_v3_ignores_the_stale_2x_base_url(self):
+        self._serve()
+        providers.synthesize(self._config(), "你好", self.out)
+        self.assertIn("voice.cn-beijing.volces.com", self.calls[0]["url"])
+        self.assertNotIn("openspeech", self.calls[0]["url"])
+
+    def test_v3_honours_a_base_url_template(self):
+        self._serve()
+        providers.synthesize(self._config(base_url="https://proxy.example/tts/{voice_id}"),
+                             "你好", self.out)
+        self.assertEqual(self.calls[0]["url"],
+                         "https://proxy.example/tts/multi_female_vv_v3_uranus_bigtts")
+
+    def test_v3_error_event_becomes_a_tts_error(self):
+        self._serve(_JsonlResponse([
+            '{"event":"error","error":{"type":"authorization_error",'
+            '"code":"forbidden","message":"resource ID is mismatched with speaker"}}\n',
+        ]))
+        with self.assertRaisesRegex(providers.TTSError, "forbidden.*mismatched"):
+            providers.synthesize(self._config(), "你好", self.out)
+
+    def test_v3_http_error_body_is_surfaced(self):
+        self._serve(_JsonlResponse(["x"], status=403))
+        with self.assertRaisesRegex(providers.TTSError, "HTTP 403"):
+            providers.synthesize(self._config(), "你好", self.out)
+
+    def test_v3_stream_without_audio_raises(self):
+        self._serve(_JsonlResponse([
+            '{"event":"ready","session_id":"s1"}\n',
+            '{"event":"final","is_final":true}\n',
+        ]))
+        with self.assertRaisesRegex(providers.TTSError, "empty audio"):
+            providers.synthesize(self._config(), "你好", self.out)
+
+    def test_resource_id_2_keeps_the_old_endpoint(self):
+        self._serve(_JsonlResponse(['{"code":0,"data":"'
+                                    + base64.b64encode(b"RIFF" + b"\x00" * 600).decode()
+                                    + '"}\n', '{"code":20000000}\n']))
+        providers.synthesize(self._config(resource_id="seed-tts-2.0",
+                                          speaker="zh_female_vv_uranus_bigtts"),
+                             "你好", self.out)
+        call = self.calls[0]
+        self.assertEqual(call["url"], providers.DOUBAO_DEFAULT_URL)
+        self.assertEqual(call["headers"]["X-Api-Resource-Id"], "seed-tts-2.0")
+        self.assertIn("req_params", call["json"])
+
+    def test_is_v3_detection(self):
+        self.assertTrue(providers._doubao_is_v3({"resource_id": "seed-tts-3.0"}))
+        self.assertTrue(providers._doubao_is_v3({"resource_id": "Seed-TTS-3"}))
+        self.assertTrue(providers._doubao_is_v3({"api_version": "3"}))
+        self.assertFalse(providers._doubao_is_v3({"resource_id": "seed-tts-2.0"}))
+        self.assertFalse(providers._doubao_is_v3({}))
+
+    def test_doubao_is_usable_without_a_base_url(self):
+        cfg = self._config()["providers"]["doubao"]
+        cfg.pop("base_url")
+        self.assertTrue(providers._usable("doubao", cfg, None))
+
+
+
+class LeadingSilenceTest(unittest.TestCase):
+    """Clips starting ~1 ms into speech get their first syllable eaten by players."""
+
+    def _write_wav(self, path: Path, lead_ms: int = 0, speech_ms: int = 200) -> Path:
+        import wave
+        rate = 24000
+        silence = b"\x00\x00" * int(rate * lead_ms / 1000)
+        loud = b"\x00\x20" * int(rate * speech_ms / 1000)  # 8192 amplitude
+        with wave.open(str(path), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(rate)
+            handle.writeframes(silence + loud)
+        return path
+
+    def _measure_lead_ms(self, path: Path) -> float:
+        import wave
+        from plugins.tts.audio import _leading_silence_ms
+        with wave.open(str(path), "rb") as handle:
+            rate = handle.getframerate()
+            ch = handle.getnchannels()
+            sw = handle.getsampwidth()
+            frames = handle.readframes(handle.getnframes())
+        return _leading_silence_ms(frames, sw, ch, rate)
+
+    def test_pads_zero_lead_wav(self):
+        import tempfile
+        from plugins.tts.audio import ensure_leading_silence
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._write_wav(Path(tmp) / "a.wav", lead_ms=1)
+            out = ensure_leading_silence(src, 120)
+            self.assertAlmostEqual(self._measure_lead_ms(out), 120, delta=2)
+            # Speech itself is not cut: duration grew by ~119 ms only.
+            import wave
+            with wave.open(str(out), "rb") as handle:
+                self.assertAlmostEqual(handle.getnframes() / 24000, 0.319, places=2)
+
+    def test_does_not_stack_silence_on_already_padded_clips(self):
+        import tempfile
+        from plugins.tts.audio import ensure_leading_silence
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._write_wav(Path(tmp) / "b.wav", lead_ms=100)
+            out = ensure_leading_silence(src, 120)
+            self.assertAlmostEqual(self._measure_lead_ms(out), 120, delta=2)
+
+    def test_zero_disables_and_keeps_file_untouched(self):
+        import tempfile
+        from plugins.tts.audio import ensure_leading_silence
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._write_wav(Path(tmp) / "c.wav", lead_ms=1)
+            before = src.read_bytes()
+            self.assertEqual(ensure_leading_silence(src, 0), src)
+            self.assertEqual(src.read_bytes(), before)
+
+
 if __name__ == "__main__":
+
     unittest.main()

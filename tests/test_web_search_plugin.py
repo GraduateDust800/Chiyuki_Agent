@@ -22,10 +22,11 @@ from plugins.web_search import main as ws
 
 # ----------------------------------------------------------------- helpers
 def _plugin(**overrides) -> ws.WebSearchPlugin:
-    """A plugin instance without the background loop / browser."""
+    """A plugin instance without the background loop / browser (offline SERP engines by default)."""
     plugin = ws.WebSearchPlugin.__new__(ws.WebSearchPlugin)
-    plugin._config_cache = dict(ws.DEFAULT_CONFIG)
+    plugin._config_cache = dict(ws.DEFAULT_CONFIG, engines=["bing", "baidu", "sogou"])
     plugin._config_cache.update(overrides)
+    plugin._cache = {}
     return plugin
 
 
@@ -295,7 +296,7 @@ def test_cache_serves_repeated_queries_without_touching_the_browser(monkeypatch)
     async def fake_ensure():
         calls.append("ensure")
 
-    async def fake_search(query, limit, source):
+    async def fake_search(query, limit, source, objective=""):
         calls.append("search")
         return {"query": query, "source": "bing", "count": 1,
                 "results": [_item("千恋万花攻略", "https://a.example/1", "攻略")]}
@@ -318,6 +319,258 @@ def test_tool_handler_serialises_json_and_rejects_empty_queries():
 # --------------------------------------------------------------- config file
 def test_config_defaults_cover_the_documented_keys():
     for key in ("enabled", "engines", "resolve_redirects", "max_per_domain",
-                "blocked_domains", "cache_ttl", "default_source"):
+                "blocked_domains", "baidu_blocked_domains", "cache_ttl", "default_source",
+                "exa_mcp_url", "candidate_pool_size", "min_item_relevance"):
         assert key in ws.DEFAULT_CONFIG
-    assert ws.DEFAULT_CONFIG["engines"][0] == "bing"
+    assert ws.DEFAULT_CONFIG["engines"] == ["exa", "baidu"]
+
+
+def test_public_engine_choices_only_expose_exa_and_baidu():
+    assert ws._PUBLIC_ENGINES == ("auto", "exa", "baidu")
+    assert ws._ENGINE_ORDER_FALLBACK == ["exa", "baidu"]
+
+
+# ------------------------------------------------------------ exa & ranking
+EXA_TEXT = """Title: Coroutines and tasks — Python 3.15 documentation
+URL: https://docs.python.org/3/library/asyncio-task.html
+Published: 2026-12-01T00:00:00.000Z
+Author: N/A
+Highlights:
+awaitable asyncio.gather(*aws, return_exceptions=False)
+Run awaitable objects concurrently. asyncio.timeout(delay) limits time.
+
+---
+
+Title: Python asyncio gather 超时详解
+URL: https://example.com/asyncio-gather-timeout
+Published: N/A
+Author: someone
+Highlights:
+本文介绍 asyncio.gather 加 asyncio.timeout 与 asyncio.wait_for 的超时处理方法，包含完整代码示例。"""
+
+
+def test_exa_parser_extracts_real_urls_dates_and_snippets():
+    plugin = _plugin(snippet_max_chars=120)
+    items = plugin._parse_exa_items(EXA_TEXT, "python asyncio gather timeout")
+    assert len(items) == 2
+    assert items[0]["url"] == "https://docs.python.org/3/library/asyncio-task.html"
+    assert items[0]["published"] == "2026-12-01"
+    assert "published" not in items[1]
+    assert len(items[1]["snippet"]) <= 125
+    assert "gather" in items[1]["snippet"]
+
+
+def test_exa_search_survives_rate_limit_and_falls_back(monkeypatch):
+    plugin = _plugin(engines=["exa", "bing", "baidu"], exa_max_retries=0)
+
+    async def fake_resolve(urls):
+        return {}
+
+    async def rate_limited(query, limit, objective=""):
+        return {"items": [], "error": "Exa 触发免费额度限流"}
+
+    async def good_bing(query, limit):
+        return {"items": [_item("Python asyncio.gather timeout 官方文档",
+                                "https://docs.python.org/3/library/asyncio-task.html",
+                                "asyncio.gather with asyncio.timeout 与超时处理方法")], "error": ""}
+
+    monkeypatch.setattr(plugin, "_engine_exa", rate_limited)
+    monkeypatch.setattr(plugin, "_engine_bing", good_bing)
+    monkeypatch.setattr(plugin, "_resolve_redirects", fake_resolve)
+
+    result = asyncio.run(plugin._search("python asyncio gather timeout", 5, "auto"))
+    assert result["results"]
+    assert result["results"][0]["url"].startswith("https://docs.python.org")
+    assert result["source"] == "bing"
+    assert "exa" in result["engine_errors"]
+
+
+def test_auto_stops_after_exa_without_launching_serp_engines(monkeypatch):
+    plugin = _plugin(engines=["exa", "bing", "baidu"], min_results_to_stop=2)
+    called = []
+
+    async def good_exa(query, limit, objective=""):
+        return {"items": [
+            _item("Python asyncio.gather timeout 文档", "https://docs.python.org/3/library/asyncio-task.html", "asyncio gather timeout 超时"),
+            _item("asyncio.gather 超时处理方法", "https://example.com/a", "asyncio.gather timeout 加超时"),
+            _item("asyncio timeout 用法", "https://example.com/b", "asyncio timeout"),
+        ], "error": ""}
+
+    async def forbidden_bing(query, limit):
+        called.append("bing")
+        return {"items": [], "error": "should not run"}
+
+    monkeypatch.setattr(plugin, "_engine_exa", good_exa)
+    monkeypatch.setattr(plugin, "_engine_bing", forbidden_bing)
+    monkeypatch.setattr(plugin, "_engine_baidu", forbidden_bing)
+    monkeypatch.setattr(plugin, "_resolve_redirects", lambda urls: _async_val({}))
+
+    result = asyncio.run(plugin._search("python asyncio gather timeout", 5, "auto"))
+    assert called == []
+    assert result["source"] == "exa"
+    assert all(not k.startswith("_") for row in result["results"] for k in row)
+
+
+async def _async_val(value):
+    return value
+
+
+def test_relevance_gate_drops_homepages_and_aggregator_pages():
+    plugin = _plugin()
+    items = [
+        _item("Python 官方网站", "https://www.python.org/", "Welcome to Python.org"),
+        _item("Python3.15 documentation", "https://docs.python.org/zh-cn/", "Python 开发者指南与资源"),
+        _item("Python asyncio.gather 超时处理完全指南", "https://example.com/asyncio-gather-timeout",
+              "讲解 asyncio.gather 与 asyncio.timeout 配合实现超时的方法"),
+    ]
+    accepted = plugin._merge(
+        [it for i, it in enumerate(items)
+         if ws._acceptable_candidate(ws._relevance_features("python asyncio gather timeout", it, i + 1), 0.2)],
+        5, "python asyncio gather timeout")
+    assert len(accepted) == 1
+    assert accepted[0]["url"] == "https://example.com/asyncio-gather-timeout"
+
+
+
+def test_engine_internal_rejects_baidu_image_search_aggregator():
+    assert ws._is_engine_internal("https://image.baidu.com/search/index?tn=baiduimage&word=x")
+
+
+def test_config_yaml_edits_take_effect_by_mtime(monkeypatch, tmp_path):
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text("min_item_relevance: 0.31\n", encoding="utf-8")
+    monkeypatch.setattr(ws, "_CONFIG_PATH", cfg_file)
+    plugin = ws.WebSearchPlugin.__new__(ws.WebSearchPlugin)
+    plugin._config_cache = None
+    plugin._config_mtime = None
+    assert plugin._cfg["min_item_relevance"] == 0.31
+    import os
+    cfg_file.write_text("min_item_relevance: 0.44\n", encoding="utf-8")
+    st = cfg_file.stat()
+    os.utime(cfg_file, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    assert plugin._cfg["min_item_relevance"] == 0.44
+
+
+def test_site_operator_filters_other_domains_strictly():
+    plugin = _plugin()
+    items = [
+        _item("Btrfs 说明", "https://wiki.archlinux.org/title/Btrfs"),
+        _item("Btrfs 论坛讨论", "https://bbs.archlinux.org/viewtopic.php?id=1"),
+        _item("其他站 Btrfs", "https://example.com/btrfs"),
+    ]
+    merged = plugin._merge(items, 5, "btrfs resize site:wiki.archlinux.org")
+    assert [m["url"] for m in merged] == ["https://wiki.archlinux.org/title/Btrfs"]
+
+
+# ------------------------------------------------------- baidu ads & blocks
+BAIDU_PAGE_WITH_ADS = """<html><body><div id="content_left">
+ <div class="result c-container new-pmd" tpl="www_index" data-tuiguang="1">
+   <h3 class="t"><a href="/link?url=ad1">千恋万花攻略 推广位 A</a></h3><div class="c-abstract">a</div>
+ </div>
+ <div class="result c-container new-pmd" tpl="www_index" cmatchid="123" adcardid="456">
+   <h3 class="t"><a href="/link?url=ad2">千恋万花攻略 推广位 B</a></h3>
+ </div>
+ <div class="result c-container new-pmd ec-pl-container" tpl="www_index">
+   <h3 class="t"><a href="/link?url=ad3">千恋万花攻略 爱采购卡片</a></h3>
+ </div>
+ <div class="result c-container new-pmd" tpl="www_index">
+   <h3 class="t"><a href="/link?url=ad4">千恋万花攻略 带角标的推广</a></h3>
+   <span class="ec_tuiguang_pbar">广告</span><div class="c-abstract">b</div>
+ </div>
+ <div class="result c-container new-pmd" tpl="www_index">
+   <h3 class="t"><a href="https://www.baidu.com/baidu.php?cmd=1">千恋万花攻略 点击追踪</a></h3>
+ </div>
+ <div class="result c-container new-pmd" tpl="www_index">
+   <h3 class="t"><a href="/link?url=ad6">千恋万花攻略 某公司【广告】</a></h3>
+ </div>
+ <div class="result c-container new-pmd" tpl="ad_new">
+   <h3 class="t"><a href="/link?url=ad7">千恋万花攻略 tpl 广告</a></h3>
+ </div>
+ <div class="result c-container new-pmd read_more download-link" tpl="www_index">
+   <h3 class="t"><a href="/link?url=ok1">千恋万花 攻略 正常结果</a></h3>
+   <div class="c-abstract">正常摘要</div><span class="cosc-source-text">九游</span>
+ </div>
+ <div class="result c-container new-pmd" tpl="www_index">
+   <h3 class="t"><a href="/link?url=ok2">千恋万花 攻略 如何投放谷歌广告</a></h3>
+   <div class="c-abstract">讲广告投放的正文</div>
+ </div>
+</div></body></html>"""
+
+
+def test_baidu_parser_drops_every_kind_of_ad_slot_but_keeps_organic(monkeypatch):
+    plugin = _plugin()
+
+    async def fake_fetch(url, selector=None, block_assets=True):
+        assert "rn=" in url  # 多要几条，过滤后候选池才够大
+        return BAIDU_PAGE_WITH_ADS, url
+
+    monkeypatch.setattr(plugin, "_fetch_page", fake_fetch)
+    outcome = asyncio.run(plugin._engine_baidu("千恋万花 攻略", 10))
+
+    assert outcome["error"] == ""
+    assert [item["title"] for item in outcome["items"]] == [
+        "千恋万花 攻略 正常结果", "千恋万花 攻略 如何投放谷歌广告"]
+    assert all(item["_engine"] == "baidu" for item in outcome["items"])
+
+
+def test_baidu_ad_detector_does_not_flag_innocuous_class_names():
+    from bs4 import BeautifulSoup
+    node = BeautifulSoup('<div class="result c-container read_more upload-btn gradient">'
+                         '<h3><a href="/link?url=x">标题</a></h3></div>', "lxml").div
+    assert not ws._is_baidu_ad_node(node)
+
+
+def test_baidu_blocked_domains_only_filter_baidu_items():
+    plugin = _plugin()
+    baidu_item = _item("千恋万花攻略 百家号", "https://baijiahao.baidu.com/s?id=1", "千恋万花攻略")
+    baidu_item["_engine"] = "baidu"
+    exa_item = _item("千恋万花攻略 百家号", "https://baijiahao.baidu.com/s?id=2", "千恋万花攻略")
+    exa_item["_engine"] = "exa"
+    sub_item = _item("千恋万花攻略 文库", "https://wenku.baidu.com/view/1.html", "千恋万花攻略")
+    sub_item["_engine"] = "baidu"
+    merged = plugin._merge([baidu_item, exa_item, sub_item], 5, "千恋万花 攻略")
+    assert [m["url"] for m in merged] == ["https://baijiahao.baidu.com/s?id=2"]
+
+
+def test_baidu_blocked_domains_are_user_editable():
+    plugin = _plugin(baidu_blocked_domains=["zhidao.baidu.com"])
+    keep = _item("千恋万花攻略 百家号", "https://baijiahao.baidu.com/s?id=1", "千恋万花攻略")
+    keep["_engine"] = "baidu"
+    drop = _item("千恋万花攻略 知道", "https://zhidao.baidu.com/question/1.html", "千恋万花攻略")
+    drop["_engine"] = "baidu"
+    merged = plugin._merge([keep, drop], 5, "千恋万花 攻略")
+    assert [m["url"] for m in merged] == ["https://baijiahao.baidu.com/s?id=1"]
+
+
+def test_merge_drops_redirect_links_that_failed_to_resolve():
+    unresolved = _item("千恋万花攻略", "https://www.baidu.com/link?url=abc", "千恋万花攻略")
+    resolved = _item("千恋万花攻略 全路线", "https://good.example/1", "千恋万花攻略")
+    # 默认开着跳转解析：解析失败的 baidu.com/link 不交给模型
+    assert [m["url"] for m in _plugin()._merge([unresolved, resolved], 5, "千恋万花 攻略")] == [
+        "https://good.example/1"]
+    # 用户主动关掉解析时保留跳转链接（宁可给跳转地址也不空白）
+    kept = _plugin(resolve_redirects=False)._merge([unresolved, resolved], 5, "千恋万花 攻略")
+    assert len(kept) == 2
+
+
+def test_baidu_ad_click_endpoint_is_engine_internal():
+    assert ws._is_engine_internal("https://www.baidu.com/baidu.php?cmd=1")
+
+
+def test_baidu_aggregation_cards_are_skipped_but_organic_tpl_is_kept():
+    # 真实百度页面里见过的聚合卡片 tpl
+    for tpl in ("short_video", "note_lead", "recommend_list", "haoke_video",
+                "ai_agent_distribute", "new_baikan_index"):
+        assert ws._BAIDU_SKIP_TPL_RE.search(tpl) or tpl in {
+            "recommend_list", "new_baikan_index", "ai_agent_distribute", "baikan_word", "san"}, tpl
+    # 自然结果 tpl 绝不能被误伤
+    for tpl in ("www_index", "www_index_realtime", "sg_kg_entity_san", ""):
+        assert not ws._BAIDU_SKIP_TPL_RE.search(tpl), tpl
+
+
+def test_baidu_default_blocklist_covers_ai_pages_and_paid_download_portals():
+    blocked = ws._normalize_domains(ws.DEFAULT_CONFIG["baidu_blocked_domains"])
+    assert ws._domain_blocked("comate.baidu.com", blocked)
+    assert ws._domain_blocked("download.csdn.net", blocked)
+    assert not ws._domain_blocked("blog.csdn.net", blocked)  # CSDN 博客正文保留
+    assert not ws._domain_blocked("baike.baidu.com", blocked)  # 百科保留

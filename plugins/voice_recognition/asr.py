@@ -585,6 +585,14 @@ def create_asr(config: Dict[str, Any], fallback_base_url: str = "",
         return NullASR()
     if provider == "local":
         return LocalWhisperASR(dict(config.get("local", {}) or {}))
+    if provider == "doubao":
+        from .doubao import DoubaoASR
+        doubao_cfg = dict(config.get("doubao", {}) or {})
+        fallback_base = str(fallback_base_url or "").lower()
+        if (not doubao_cfg.get("api_key") and "ark" in fallback_base
+                and "/api/plan/" in fallback_base):
+            doubao_cfg["api_key"] = fallback_api_key
+        return DoubaoASR(doubao_cfg)
     openai_cfg = dict(config.get("openai", {}) or {})
     if not openai_cfg.get("base_url"):
         openai_cfg["base_url"] = fallback_base_url
